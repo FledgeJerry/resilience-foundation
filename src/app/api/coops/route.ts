@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { geocodeStructured } from "@/lib/geocode";
+import { slugify } from "@/lib/slugify";
 
 export async function GET(req: Request) {
   try {
@@ -51,7 +52,7 @@ export async function PATCH(req: Request) {
   const session = await auth();
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const { coopId, isPublic, website, contactEmail, phone, street, city, state, zip } = await req.json();
+  const { coopId, isPublic, website, contactEmail, phone, street, city, state, zip, slug, tagline, logoUrl } = await req.json();
   if (!coopId) return NextResponse.json({ error: "coopId required" }, { status: 400 });
 
   const membership = await prisma.coopMember.findUnique({
@@ -62,6 +63,18 @@ export async function PATCH(req: Request) {
   }
 
   const addressChanged = street !== undefined || city !== undefined || state !== undefined || zip !== undefined;
+
+  const RESERVED_SLUGS = ["manage", "success", "all", "co-ops"];
+  const cleanSlug = slug !== undefined && slug ? slugify(String(slug)) : slug;
+  if (cleanSlug) {
+    if (RESERVED_SLUGS.includes(cleanSlug)) {
+      return NextResponse.json({ error: "That storefront URL is reserved — please choose another" }, { status: 409 });
+    }
+    const existing = await prisma.coop.findUnique({ where: { slug: cleanSlug } });
+    if (existing && existing.id !== coopId) {
+      return NextResponse.json({ error: "That storefront URL is already taken" }, { status: 409 });
+    }
+  }
 
   const coop = await prisma.coop.update({
     where: { id: coopId },
@@ -74,6 +87,9 @@ export async function PATCH(req: Request) {
       ...(city !== undefined && { city: city?.trim() || null }),
       ...(state !== undefined && { state: state?.trim() || null }),
       ...(zip !== undefined && { zip: zip?.trim() || null }),
+      ...(slug !== undefined && { slug: cleanSlug || null }),
+      ...(tagline !== undefined && { tagline: tagline?.trim() || null }),
+      ...(logoUrl !== undefined && { logoUrl: logoUrl?.trim() || null }),
     },
   });
 

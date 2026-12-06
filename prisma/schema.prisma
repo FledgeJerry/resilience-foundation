@@ -56,6 +56,9 @@ model User {
   businessMemberships BusinessMember[]
   proposalsCreated    Proposal[]
   votes               Vote[]
+  listingsCreated     Listing[]
+  splitRuleCredits    SplitRule[]
+  orderAllocations    OrderSplitAllocation[]
 }
 
 model Coop {
@@ -76,8 +79,16 @@ model Coop {
   lng          Float?
   geocodeTriedAt DateTime?
 
+  // Marketplace storefront
+  slug                      String?  @unique
+  tagline                   String?
+  logoUrl                   String?
+  stripeConnectAccountId    String?  @unique
+  stripeConnectOnboarded    Boolean  @default(false)
+
   members         CoopMember[]
   handbookEntries HandbookEntry[]
+  listings        Listing[]
 }
 
 model CoopMember {
@@ -608,4 +619,112 @@ model HandbookEntry {
   coop Coop @relation(fields: [coopId], references: [id], onDelete: Cascade)
 
   @@unique([coopId, fieldId])
+}
+
+// ── Co-op Marketplace ─────────────────────────────────────────────────────────
+
+enum ListingType {
+  PHYSICAL
+  DIGITAL
+  SERVICE
+}
+
+enum ListingStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FULFILLED
+  REFUNDED
+  CANCELLED
+}
+
+enum SplitUnit {
+  PERCENT
+  FIXED_CENTS
+}
+
+enum OrderChannel {
+  STRIPE
+  MANUAL
+}
+
+model Listing {
+  id          String        @id @default(cuid())
+  coopId      String
+  createdById String?
+  title       String
+  slug        String
+  description String?
+  type        ListingType   @default(PHYSICAL)
+  priceCents  Int
+  images      String[]
+  status      ListingStatus @default(DRAFT)
+  // null = untracked/always available (typical for DIGITAL/SERVICE); set for PHYSICAL to enable sold-out behavior
+  inventory             Int?
+  deliveryInstructions  String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  coop        Coop        @relation(fields: [coopId], references: [id], onDelete: Cascade)
+  createdBy   User?       @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  splitRules  SplitRule[]
+  orders      Order[]
+
+  @@unique([coopId, slug])
+}
+
+model SplitRule {
+  id              String    @id @default(cuid())
+  listingId       String
+  label           String
+  recipientUserId String?
+  unitType        SplitUnit
+  // basis points (1/100 of a percent) for PERCENT, cents for FIXED_CENTS
+  value           Int
+  position        Int       @default(0)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  listing       Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  recipientUser User?   @relation(fields: [recipientUserId], references: [id], onDelete: SetNull)
+}
+
+model Order {
+  id                  String      @id @default(cuid())
+  listingId           String
+  coopId              String
+  quantity            Int         @default(1)
+  unitPriceCents      Int
+  amountTotalCents    Int
+  applicationFeeCents Int         @default(0)
+  channel             OrderChannel @default(STRIPE)
+  buyerName           String?
+  buyerEmail          String?
+  shippingAddress     String?
+  stripeSessionId     String?     @unique
+  status              OrderStatus @default(PENDING)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  listing     Listing                @relation(fields: [listingId], references: [id])
+  allocations OrderSplitAllocation[]
+}
+
+model OrderSplitAllocation {
+  id              String    @id @default(cuid())
+  orderId         String
+  label           String
+  recipientUserId String?
+  amountCents     Int
+  paidOut         Boolean   @default(false)
+  paidOutAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  order         Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  recipientUser User? @relation(fields: [recipientUserId], references: [id], onDelete: SetNull)
 }

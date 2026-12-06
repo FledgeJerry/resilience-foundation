@@ -50,3 +50,6 @@ next-env.d.ts
 
 # Local input CSVs for the LEAP TREK cleanup (copied from ~/Downloads on the Pi) — contains PII
 /cleanup-input/
+
+# User-uploaded files (stored on server, not in git)
+/public/uploads/

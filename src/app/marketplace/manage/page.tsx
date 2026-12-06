@@ -1,0 +1,558 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { slugify } from "@/lib/slugify";
+
+type Coop = {
+  id: string; name: string; role: string;
+  contactEmail?: string | null;
+  slug?: string | null; tagline?: string | null; logoUrl?: string | null;
+};
+type SplitRule = { id?: string; label: string; recipientUserId?: string | null; unitType: "PERCENT" | "FIXED_CENTS"; value: number };
+// input holds the raw text as typed, kept separate from value (cents/basis-points) so
+// reformatting on every keystroke doesn't fight the user mid-type (e.g. entering "10").
+type SplitDraftRow = SplitRule & { input: string };
+type Listing = {
+  id: string; title: string; description: string | null; type: "PHYSICAL" | "DIGITAL" | "SERVICE";
+  priceCents: number; images: string[]; status: "DRAFT" | "ACTIVE" | "ARCHIVED";
+  inventory: number | null; deliveryInstructions: string | null; splitRules: SplitRule[];
+};
+type Allocation = {
+  id: string; label: string; amountCents: number; paidOut: boolean;
+  order: { buyerName: string | null; channel: "STRIPE" | "MANUAL"; createdAt: string; listing: { title: string } };
+  recipientUser: { name: string | null; email: string } | null;
+};
+
+const EMPTY_FORM = {
+  title: "", description: "", type: "PHYSICAL" as Listing["type"],
+  price: "", inventory: "", deliveryInstructions: "",
+};
+
+function dollars(cents: number) {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+export default function MarketplaceManagePage() {
+  const { status } = useSession();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const coopIdParam = searchParams.get("coopId");
+
+  const [coops, setCoops] = useState<Coop[]>([]);
+  const [coopId, setCoopId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<"listings" | "storefront" | "payouts">("listings");
+
+  const [listings, setListings] = useState<Listing[]>([]);
+  const [connect, setConnect] = useState<{ onboarded: boolean; accountId: string | null } | null>(null);
+  const [allocations, setAllocations] = useState<Allocation[]>([]);
+  const [unpaidOnly, setUnpaidOnly] = useState(true);
+
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [editingSplits, setEditingSplits] = useState<string | null>(null);
+  const [splitDraft, setSplitDraft] = useState<SplitDraftRow[]>([]);
+  const [uploadingFor, setUploadingFor] = useState<string | null>(null);
+  const [manualSaleFor, setManualSaleFor] = useState<string | null>(null);
+  const [manualQty, setManualQty] = useState("1");
+  const [manualBuyer, setManualBuyer] = useState("");
+  const [manualSaving, setManualSaving] = useState(false);
+  const [manualError, setManualError] = useState("");
+
+  const [slugDraft, setSlugDraft] = useState("");
+  const [taglineDraft, setTaglineDraft] = useState("");
+  const [storefrontSaved, setStorefrontSaved] = useState(false);
+
+  useEffect(() => {
+    if (status === "unauthenticated") { router.push("/login"); return; }
+    if (status !== "authenticated") return;
+    fetch("/api/coops").then((r) => r.json()).then((data: Coop[]) => {
+      setCoops(data);
+      if (coopIdParam && data.some((c) => c.id === coopIdParam)) setCoopId(coopIdParam);
+      else if (data.length === 1) setCoopId(data[0].id);
+      setLoading(false);
+    });
+  }, [status, router, coopIdParam]);
+
+  const activeCoop = coops.find((c) => c.id === coopId) ?? null;
+
+  useEffect(() => {
+    if (activeCoop) {
+      setSlugDraft(activeCoop.slug ?? slugify(activeCoop.name));
+      setTaglineDraft(activeCoop.tagline ?? "");
+    }
+  }, [activeCoop]);
+
+  function refreshListings(id: string) {
+    fetch(`/api/marketplace/listings?coopId=${id}`).then((r) => r.json()).then(setListings);
+  }
+  function refreshConnect(id: string) {
+    fetch(`/api/coops/${id}/connect/status`).then((r) => r.json()).then(setConnect);
+  }
+  function refreshAllocations(id: string, unpaid: boolean) {
+    fetch(`/api/marketplace/coops/${id}/allocations?unpaidOnly=${unpaid}`).then((r) => r.json()).then(setAllocations);
+  }
+
+  useEffect(() => {
+    if (!coopId) return;
+    refreshListings(coopId);
+    refreshConnect(coopId);
+  }, [coopId]);
+
+  useEffect(() => {
+    if (!coopId || tab !== "payouts") return;
+    refreshAllocations(coopId, unpaidOnly);
+  }, [coopId, tab, unpaidOnly]);
+
+  async function handleCreateListing() {
+    if (!coopId) return;
+    setFormError("");
+    const priceCents = Math.round(Number(form.price) * 100);
+    if (!form.title.trim()) return setFormError("Title is required");
+    if (!priceCents || priceCents <= 0) return setFormError("Enter a valid price");
+
+    setCreating(true);
+    const res = await fetch("/api/marketplace/listings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        coopId,
+        title: form.title,
+        description: form.description,
+        type: form.type,
+        priceCents,
+        inventory: form.type === "PHYSICAL" && form.inventory !== "" ? Number(form.inventory) : null,
+        deliveryInstructions: form.deliveryInstructions,
+      }),
+    });
+    const data = await res.json();
+    setCreating(false);
+    if (!res.ok) return setFormError(data.error || "Something went wrong");
+    setForm(EMPTY_FORM);
+    refreshListings(coopId);
+  }
+
+  async function handleStatusChange(listing: Listing, newStatus: Listing["status"]) {
+    if (!coopId) return;
+    await fetch(`/api/marketplace/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: newStatus }),
+    });
+    refreshListings(coopId);
+  }
+
+  async function handleDeleteListing(listing: Listing) {
+    if (!coopId) return;
+    const res = await fetch(`/api/marketplace/listings/${listing.id}`, { method: "DELETE" });
+    if (res.ok) refreshListings(coopId);
+    else {
+      const data = await res.json();
+      alert(data.error || "Could not delete listing");
+    }
+  }
+
+  async function handleUploadImage(listing: Listing, file: File) {
+    if (!coopId) return;
+    setUploadingFor(listing.id);
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("coopId", coopId);
+    const res = await fetch("/api/marketplace/upload", { method: "POST", body: fd });
+    const data = await res.json();
+    setUploadingFor(null);
+    if (!res.ok) return alert(data.error || "Upload failed");
+    await fetch(`/api/marketplace/listings/${listing.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ images: [...listing.images, data.url] }),
+    });
+    refreshListings(coopId);
+  }
+
+  function openManualSale(listing: Listing) {
+    setManualSaleFor(listing.id);
+    setManualQty("1");
+    setManualBuyer("");
+    setManualError("");
+  }
+
+  async function submitManualSale(listing: Listing) {
+    if (!coopId) return;
+    setManualError("");
+    setManualSaving(true);
+    const res = await fetch(`/api/marketplace/listings/${listing.id}/manual-sale`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quantity: Number(manualQty) || 1, buyerName: manualBuyer }),
+    });
+    const data = await res.json();
+    setManualSaving(false);
+    if (!res.ok) return setManualError(data.error || "Something went wrong");
+    setManualSaleFor(null);
+    refreshListings(coopId);
+  }
+
+  function openSplitEditor(listing: Listing) {
+    setEditingSplits(listing.id);
+    setSplitDraft(listing.splitRules.map((r) => ({ ...r, input: (r.value / 100).toFixed(2) })));
+  }
+
+  async function saveSplits(listing: Listing) {
+    if (!coopId) return;
+    const rules = splitDraft.map((row) => ({ label: row.label, recipientUserId: row.recipientUserId, unitType: row.unitType, value: row.value }));
+    await fetch(`/api/marketplace/listings/${listing.id}/splits`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rules }),
+    });
+    setEditingSplits(null);
+    refreshListings(coopId);
+  }
+
+  async function handleConnectOnboard() {
+    if (!coopId) return;
+    const res = await fetch(`/api/coops/${coopId}/connect/onboard`, { method: "POST" });
+    const data = await res.json();
+    if (data.url) window.location.href = data.url;
+    else alert(data.error || "Could not start onboarding");
+  }
+
+  async function saveStorefront() {
+    if (!coopId) return;
+    const res = await fetch("/api/coops", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ coopId, slug: slugDraft, tagline: taglineDraft }),
+    });
+    const data = await res.json();
+    if (!res.ok) return alert(data.error || "Could not save");
+    setCoops((cs) => cs.map((c) => (c.id === coopId ? { ...c, slug: data.slug, tagline: data.tagline } : c)));
+    setStorefrontSaved(true);
+    setTimeout(() => setStorefrontSaved(false), 2000);
+  }
+
+  async function togglePaidOut(allocation: Allocation) {
+    if (!coopId) return;
+    await fetch(`/api/marketplace/allocations/${allocation.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paidOut: !allocation.paidOut }),
+    });
+    refreshAllocations(coopId, unpaidOnly);
+  }
+
+  if (loading) return <p style={{ color: "var(--color-text-muted)" }}>Loading…</p>;
+
+  if (coops.length === 0) {
+    return <p style={{ color: "var(--color-text-muted)" }}>You need to be part of a co-op first — start your <a href="/handbook">handbook</a> to create one.</p>;
+  }
+
+  if (coops.length > 1 && !coopId) {
+    return (
+      <div style={{ maxWidth: "480px" }}>
+        <span className="eyebrow">Your Co-ops</span>
+        <h1 style={{ marginBottom: "1.5rem" }}>Which co-op&apos;s shop?</h1>
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          {coops.map((c) => (
+            <button key={c.id} onClick={() => setCoopId(c.id)} style={{ background: "var(--color-surface-raised)", border: "1px solid var(--color-border)", borderRadius: "8px", padding: "1rem", textAlign: "left", cursor: "pointer", width: "100%" }}>
+              <p style={{ fontWeight: 600, margin: 0 }}>{c.name}</p>
+              <p style={{ fontSize: "0.8rem", color: "var(--color-text-muted)", margin: 0, textTransform: "lowercase" }}>{c.role}</p>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const isOwner = activeCoop?.role === "OWNER";
+
+  return (
+    <div>
+      <span className="eyebrow">{activeCoop?.name}</span>
+      <h1 style={{ marginBottom: "0.5rem" }}>Co-op Marketplace</h1>
+      {coops.length > 1 && (
+        <button onClick={() => setCoopId(null)} style={{ background: "none", border: "none", cursor: "pointer", color: "var(--color-text-muted)", fontSize: "0.8rem", padding: 0, marginBottom: "1.5rem", fontFamily: "var(--font-sans)" }}>
+          Switch co-op
+        </button>
+      )}
+
+      <div className="tabs">
+        {(["listings", "storefront", "payouts"] as const).map((t) => (
+          <button key={t} className={`tab-btn ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
+            {t === "listings" ? "Listings" : t === "storefront" ? "Storefront" : "Payouts"}
+          </button>
+        ))}
+      </div>
+
+      {tab === "listings" && (
+        <div>
+          {!connect?.onboarded && (
+            <div className="alert alert--info" style={{ marginBottom: "1.5rem" }}>
+              Set up payouts in the <button onClick={() => setTab("payouts")} style={{ background: "none", border: "none", color: "inherit", textDecoration: "underline", cursor: "pointer", padding: 0, font: "inherit" }}>Payouts</button> tab before any listing can go live.
+            </div>
+          )}
+
+          <div className="card" style={{ marginBottom: "2rem" }}>
+            <p style={{ fontWeight: 600, marginBottom: "1rem" }}>Add a listing</p>
+            {formError && <div className="alert alert--error" style={{ marginBottom: "1rem" }}>{formError}</div>}
+            <div className="form-group">
+              <label>Title</label>
+              <input type="text" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+            </div>
+            <div className="form-group">
+              <label>Description</label>
+              <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
+              <div className="form-group">
+                <label>Type</label>
+                <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as Listing["type"] })}>
+                  <option value="PHYSICAL">Physical good</option>
+                  <option value="DIGITAL">Digital</option>
+                  <option value="SERVICE">Service</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Price (USD)</label>
+                <input type="number" step="0.01" min="0" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
+              </div>
+            </div>
+            {form.type === "PHYSICAL" && (
+              <div className="form-group">
+                <label>Inventory (leave blank if untracked)</label>
+                <input type="number" min="0" value={form.inventory} onChange={(e) => setForm({ ...form, inventory: e.target.value })} />
+              </div>
+            )}
+            {form.type !== "PHYSICAL" && (
+              <div className="form-group">
+                <label>Delivery instructions (sent to the buyer after purchase)</label>
+                <textarea value={form.deliveryInstructions} onChange={(e) => setForm({ ...form, deliveryInstructions: e.target.value })} />
+              </div>
+            )}
+            <button className="btn btn--primary" disabled={creating} onClick={handleCreateListing}>
+              {creating ? "Adding…" : "Add listing"}
+            </button>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+            {listings.length === 0 && <p style={{ color: "var(--color-text-muted)" }}>No listings yet.</p>}
+            {listings.map((listing) => {
+              const splitTotalCents = listing.splitRules.reduce(
+                (sum, r) => sum + (r.unitType === "FIXED_CENTS" ? r.value : Math.round((r.value / 10000) * listing.priceCents)),
+                0
+              );
+              return (
+                <div key={listing.id} className="card">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem" }}>
+                    <div>
+                      <p style={{ fontWeight: 600, margin: "0 0 0.25rem" }}>{listing.title}</p>
+                      <p style={{ fontSize: "0.85rem", color: "var(--color-text-secondary)", margin: "0 0 0.4rem" }}>
+                        {dollars(listing.priceCents)} · {listing.type.toLowerCase()}
+                        {listing.inventory != null && ` · ${listing.inventory} in stock`}
+                      </p>
+                      <span className={`badge badge--${listing.status === "ACTIVE" ? "teal" : listing.status === "DRAFT" ? "muted" : "danger"}`}>
+                        {listing.status}
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                      {listing.status !== "ACTIVE" && (
+                        <button className="btn btn--ghost btn--sm" onClick={() => handleStatusChange(listing, "ACTIVE")}>Activate</button>
+                      )}
+                      {listing.status === "ACTIVE" && (
+                        <button className="btn btn--ghost btn--sm" onClick={() => handleStatusChange(listing, "ARCHIVED")}>Archive</button>
+                      )}
+                      <button className="btn btn--ghost btn--sm" onClick={() => handleDeleteListing(listing)}>Delete</button>
+                    </div>
+                  </div>
+
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.75rem" }}>
+                    {listing.images.map((src) => (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img key={src} src={src} alt="" style={{ width: "56px", height: "56px", objectFit: "cover", borderRadius: "6px", border: "1px solid var(--color-border)" }} />
+                    ))}
+                    <label className="btn btn--ghost btn--sm" style={{ cursor: "pointer" }}>
+                      {uploadingFor === listing.id ? "Uploading…" : "+ Photo"}
+                      <input type="file" accept="image/*" style={{ display: "none" }} onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleUploadImage(listing, file);
+                        e.target.value = "";
+                      }} />
+                    </label>
+                  </div>
+
+                  <hr className="divider" style={{ margin: "1rem 0" }} />
+
+                  {manualSaleFor === listing.id ? (
+                    <div style={{ marginBottom: "1rem" }}>
+                      <p style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--color-text-secondary)", marginBottom: "0.5rem" }}>
+                        Record a sale made in person (cash, Venmo, at a table, etc.) — no card payment involved.
+                      </p>
+                      {manualError && <div className="alert alert--error" style={{ marginBottom: "0.5rem" }}>{manualError}</div>}
+                      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+                        <input type="number" min={1} value={manualQty} onChange={(e) => setManualQty(e.target.value)} style={{ width: "80px" }} placeholder="Qty" />
+                        <input type="text" value={manualBuyer} onChange={(e) => setManualBuyer(e.target.value)} style={{ flex: 1, minWidth: "140px" }} placeholder="Buyer name (optional)" />
+                        <button className="btn btn--secondary btn--sm" disabled={manualSaving} onClick={() => submitManualSale(listing)}>
+                          {manualSaving ? "Recording…" : "Record sale"}
+                        </button>
+                        <button className="btn btn--ghost btn--sm" onClick={() => setManualSaleFor(null)}>Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button className="btn btn--ghost btn--sm" style={{ marginBottom: "1rem" }} onClick={() => openManualSale(listing)}>
+                      Record in-person sale
+                    </button>
+                  )}
+
+                  {editingSplits === listing.id ? (
+                    <div>
+                      <p style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--color-text-secondary)", marginBottom: "0.5rem" }}>
+                        How this sale&apos;s proceeds get divided internally (bookkeeping only — no money moves automatically yet):
+                      </p>
+                      {splitDraft.map((rule, i) => (
+                        <div key={i} style={{ display: "flex", gap: "0.5rem", marginBottom: "0.5rem", alignItems: "center" }}>
+                          <input type="text" placeholder="Label (e.g. Supply fund)" value={rule.label}
+                            onChange={(e) => setSplitDraft((d) => d.map((r, j) => j === i ? { ...r, label: e.target.value } : r))}
+                            style={{ flex: 2 }} />
+                          <select value={rule.unitType} onChange={(e) => setSplitDraft((d) => d.map((r, j) => j === i ? { ...r, unitType: e.target.value as SplitRule["unitType"] } : r))} style={{ flex: 1 }}>
+                            <option value="FIXED_CENTS">$</option>
+                            <option value="PERCENT">%</option>
+                          </select>
+                          <input type="text" inputMode="decimal" placeholder="0.00"
+                            value={rule.input}
+                            onChange={(e) => {
+                              const text = e.target.value;
+                              // FIXED_CENTS: dollars -> cents. PERCENT: percent -> basis points. Both are *100.
+                              const n = parseFloat(text);
+                              const value = Number.isFinite(n) ? Math.round(n * 100) : 0;
+                              setSplitDraft((d) => d.map((r, j) => j === i ? { ...r, input: text, value } : r));
+                            }}
+                            style={{ flex: 1 }} />
+                          <button className="btn-icon btn-icon--danger" onClick={() => setSplitDraft((d) => d.filter((_, j) => j !== i))}>✕</button>
+                        </div>
+                      ))}
+                      <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.75rem" }}>
+                        <button className="btn btn--ghost btn--sm" onClick={() => setSplitDraft((d) => [...d, { label: "", unitType: "FIXED_CENTS", value: 0, input: "" }])}>+ Split</button>
+                        <button className="btn btn--secondary btn--sm" onClick={() => saveSplits(listing)}>Save splits</button>
+                        <button className="btn btn--ghost btn--sm" onClick={() => setEditingSplits(null)}>Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <p style={{ fontSize: "0.8rem", color: "var(--color-text-muted)", margin: 0 }}>
+                        {listing.splitRules.length > 0
+                          ? `Split into ${listing.splitRules.length} categories (${dollars(splitTotalCents)} of ${dollars(listing.priceCents)})`
+                          : "No revenue split set — full amount stays with the co-op's general fund."}
+                      </p>
+                      <button className="btn btn--ghost btn--sm" onClick={() => openSplitEditor(listing)}>Edit split</button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {tab === "storefront" && (
+        <div className="card" style={{ maxWidth: "520px" }}>
+          <p style={{ fontWeight: 600, marginBottom: "1rem" }}>Storefront page</p>
+          {!isOwner && <p style={{ color: "var(--color-text-muted)", fontSize: "0.85rem" }}>Only the co-op owner can edit this.</p>}
+          {!activeCoop?.slug && (
+            <div className="alert alert--info" style={{ marginBottom: "1rem" }}>
+              Your storefront won&apos;t show up in the marketplace until you save a URL here.
+            </div>
+          )}
+          <div className="form-group">
+            <label>Storefront URL</label>
+            <input type="text" disabled={!isOwner} value={slugDraft} onChange={(e) => setSlugDraft(e.target.value)} placeholder="your-coop-name" />
+            <p style={{ fontSize: "0.75rem", color: "var(--color-text-muted)", marginTop: "0.3rem" }}>
+              resilience.foundation/marketplace/{slugDraft || "your-coop-name"}
+            </p>
+          </div>
+          <div className="form-group">
+            <label>Tagline</label>
+            <input type="text" disabled={!isOwner} value={taglineDraft} onChange={(e) => setTaglineDraft(e.target.value)} placeholder="One line about what you sell" />
+          </div>
+          {isOwner && (
+            <button className="btn btn--primary" onClick={saveStorefront}>
+              {storefrontSaved ? "Saved ✓" : "Save"}
+            </button>
+          )}
+        </div>
+      )}
+
+      {tab === "payouts" && (
+        <div>
+          <div className="card" style={{ marginBottom: "2rem" }}>
+            <p style={{ fontWeight: 600, marginBottom: "0.5rem" }}>Stripe payouts</p>
+            {connect?.onboarded ? (
+              <p style={{ color: "var(--color-teal-accent)" }}>✓ Connected — this co-op can receive payment directly from sales.</p>
+            ) : (
+              <>
+                <p style={{ color: "var(--color-text-secondary)", marginBottom: "1rem" }}>
+                  Before any listing can go live, the co-op owner needs to set up a Stripe account to receive payouts.
+                </p>
+                {isOwner ? (
+                  <button className="btn btn--primary" onClick={handleConnectOnboard}>Set up payouts with Stripe</button>
+                ) : (
+                  <p style={{ color: "var(--color-text-muted)", fontSize: "0.85rem" }}>Ask the co-op owner to set this up.</p>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+              <p style={{ fontWeight: 600, margin: 0 }}>Revenue split ledger</p>
+              <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem", margin: 0 }}>
+                <input type="checkbox" checked={unpaidOnly} onChange={(e) => setUnpaidOnly(e.target.checked)} style={{ width: "auto" }} />
+                Unpaid only
+              </label>
+            </div>
+            <p style={{ fontSize: "0.8rem", color: "var(--color-text-muted)", marginBottom: "1rem" }}>
+              What each sale owes internally — pay these out manually (cash, Venmo, etc.) and mark them paid here. This doesn&apos;t move any money by itself.
+            </p>
+            {allocations.length === 0 ? (
+              <p style={{ color: "var(--color-text-muted)" }}>Nothing here yet.</p>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table className="ll-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th><th>Listing</th><th>Sale</th><th>Label</th><th>Recipient</th><th>Amount</th><th>Paid</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {allocations.map((a) => (
+                      <tr key={a.id}>
+                        <td>{new Date(a.order.createdAt).toLocaleDateString()}</td>
+                        <td>{a.order.listing.title}</td>
+                        <td>
+                          <span className={`badge badge--${a.order.channel === "MANUAL" ? "blue" : "muted"}`}>
+                            {a.order.channel === "MANUAL" ? "In person" : "Online"}
+                          </span>
+                        </td>
+                        <td>{a.label}</td>
+                        <td>{a.recipientUser ? (a.recipientUser.name || a.recipientUser.email) : "—"}</td>
+                        <td style={{ fontVariantNumeric: "tabular-nums" }}>{dollars(a.amountCents)}</td>
+                        <td>
+                          <button className="btn btn--ghost btn--sm" onClick={() => togglePaidOut(a)}>
+                            {a.paidOut ? "✓ Paid" : "Mark paid"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
