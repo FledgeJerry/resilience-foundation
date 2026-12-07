@@ -2,6 +2,9 @@
 # resilience.foundation deploy — build on Mac, rsync to Pi
 # Usage: ./deploy.sh
 
+# Stop on the first failure — never sync a broken build to the live site.
+set -euo pipefail
+
 PI="pivision@100.95.158.115"
 PI_PATH="/media/pivision/Elements/resilience-foundation"
 

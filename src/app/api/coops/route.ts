@@ -18,7 +18,7 @@ export async function GET(req: Request) {
 
     const memberships = await prisma.coopMember.findMany({
       where: { userId: targetUserId },
-      include: { coop: { select: { id: true, name: true, createdAt: true, isPublic: true, website: true, contactEmail: true, phone: true, street: true, city: true, state: true, zip: true } } },
+      include: { coop: { select: { id: true, name: true, createdAt: true, isPublic: true, website: true, contactEmail: true, phone: true, street: true, city: true, state: true, zip: true, slug: true, tagline: true, logoUrl: true } } },
       orderBy: { coop: { createdAt: "asc" } },
     });
 

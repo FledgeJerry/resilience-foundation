@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { slugify } from "@/lib/slugify";
@@ -34,7 +34,16 @@ function dollars(cents: number) {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
+// useSearchParams() needs a Suspense boundary or the production build fails.
 export default function MarketplaceManagePage() {
+  return (
+    <Suspense fallback={<p style={{ color: "var(--color-text-muted)" }}>Loading…</p>}>
+      <MarketplaceManage />
+    </Suspense>
+  );
+}
+
+function MarketplaceManage() {
   const { status } = useSession();
   const router = useRouter();
   const searchParams = useSearchParams();
