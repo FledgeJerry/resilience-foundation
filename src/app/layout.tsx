@@ -4,6 +4,7 @@ import "./globals.css";
 import Nav from "@/components/Nav";
 import SessionProvider from "@/components/SessionProvider";
 import FeedbackWidget from "@/components/FeedbackWidget";
+import PlatformOnly from "@/components/PlatformOnly";
 
 const ibmPlexSans = IBM_Plex_Sans({
   variable: "--font-sans",
@@ -63,6 +64,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <main style={{ flex: 1, maxWidth: "1100px", margin: "0 auto", width: "100%", padding: "2rem 1.5rem" }}>
             {children}
           </main>
+          <PlatformOnly>
           <footer className="site-footer">
             <div style={{
               maxWidth: "1100px",
@@ -125,6 +127,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               </div>
             </div>
           </footer>
+          </PlatformOnly>
         </SessionProvider>
       </body>
     </html>

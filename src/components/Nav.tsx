@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSession, signOut } from "next-auth/react";
 import { useState, useRef, useEffect } from "react";
+import { useShop } from "@/components/useShop";
 
 function UserMenu({ session }: { session: { user: { name?: string | null; role?: string } } }) {
   const [open, setOpen] = useState(false);
@@ -66,12 +67,20 @@ function UserMenu({ session }: { session: { user: { name?: string | null; role?:
 export default function Nav() {
   const { data: session } = useSession();
   const [open, setOpen] = useState(false);
+  const shop = useShop();
 
   return (
     <nav className="site-nav">
-      <Link href="/" className="site-nav__logo">
-        Crash Out<span>:</span> A Resiliency Hub
-      </Link>
+      {shop ? (
+        <Link href={`/marketplace/${shop.slug}`} className="site-nav__logo">
+          {shop.name ?? "\u00a0"}
+          {shop.tagline && <><span>:</span> {shop.tagline}</>}
+        </Link>
+      ) : (
+        <Link href="/" className="site-nav__logo">
+          Crash Out<span>:</span> A Resiliency Hub
+        </Link>
+      )}
 
       {/* Main platform links — desktop */}
       <ul className="site-nav__links">
@@ -88,7 +97,7 @@ export default function Nav() {
       <div className="site-nav__right">
         {session ? (
           <UserMenu session={session} />
-        ) : (
+        ) : shop ? null : (
           <>
             <Link href="/login" className="site-nav__signin">Sign in</Link>
             <Link href="/register" className="btn btn--primary btn--sm">Get Started</Link>
@@ -137,7 +146,7 @@ export default function Nav() {
                 </button>
               </li>
             </>
-          ) : (
+          ) : shop ? null : (
             <>
               <li className="drawer-section-label drawer-section-label--mt">Account</li>
               <li><Link href="/login" onClick={() => setOpen(false)}>Sign in</Link></li>

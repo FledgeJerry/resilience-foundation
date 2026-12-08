@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { usePathname } from "next/navigation";
+import { useShopSlug } from "@/components/useShop";
 
 type Status = "idle" | "open" | "sending" | "sent" | "error";
 
@@ -11,6 +12,7 @@ export default function FeedbackWidget() {
   const [message, setMessage] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const pathname = usePathname();
+  const inShop = useShopSlug() !== null;
 
   function open() { setStatus("open"); }
   function close() {
@@ -50,7 +52,7 @@ export default function FeedbackWidget() {
   // Fixed-position widgets have nowhere to go on admin pages — they end up
   // parked on top of form Save buttons. Admin is Jerry's own tool, not a
   // visitor-facing surface, so there's no reason to show it there.
-  if (pathname?.startsWith("/admin")) return null;
+  if (pathname?.startsWith("/admin") || inShop) return null;
 
   return (
     <>

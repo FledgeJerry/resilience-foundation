@@ -81,6 +81,7 @@ function MarketplaceManage() {
   const [slugDraft, setSlugDraft] = useState("");
   const [taglineDraft, setTaglineDraft] = useState("");
   const [storefrontSaved, setStorefrontSaved] = useState(false);
+  const [logoBusy, setLogoBusy] = useState(false);
 
   useEffect(() => {
     if (status === "unauthenticated") { router.push("/login"); return; }
@@ -256,6 +257,35 @@ function MarketplaceManage() {
     setCoops((cs) => cs.map((c) => (c.id === coopId ? { ...c, slug: data.slug, tagline: data.tagline } : c)));
     setStorefrontSaved(true);
     setTimeout(() => setStorefrontSaved(false), 2000);
+  }
+
+  // Pass a file to set the shop's logo, or null to remove it.
+  async function saveLogo(file: File | null) {
+    if (!coopId) return;
+    setLogoBusy(true);
+    try {
+      let logoUrl: string | null = null;
+      if (file) {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("coopId", coopId);
+        const upload = await fetch("/api/marketplace/upload", { method: "POST", body: fd });
+        const uploaded = await upload.json();
+        if (!upload.ok) return alert(uploaded.error || "Upload failed");
+        logoUrl = uploaded.url;
+      }
+      const res = await fetch("/api/coops", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ coopId, logoUrl: logoUrl ?? "" }),
+      });
+      if (!res.ok) return alert("Could not save the logo");
+      setCoops((cs) => cs.map((c) => (c.id === coopId ? { ...c, logoUrl } : c)));
+    } catch {
+      alert("Could not save the logo");
+    } finally {
+      setLogoBusy(false);
+    }
   }
 
   async function togglePaidOut(allocation: Allocation) {
@@ -524,6 +554,31 @@ function MarketplaceManage() {
               Your storefront won&apos;t show up in the marketplace until you save a URL here.
             </div>
           )}
+          <div className="form-group">
+            <label>Shop logo</label>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
+              {activeCoop?.logoUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={activeCoop.logoUrl} alt="Shop logo" style={{ width: "64px", height: "64px", objectFit: "cover", borderRadius: "10px", border: "1px solid var(--color-border)" }} />
+              )}
+              {isOwner && (
+                <label className="btn btn--ghost btn--sm" style={{ cursor: "pointer", margin: 0 }}>
+                  {logoBusy ? "Saving…" : activeCoop?.logoUrl ? "Change logo" : "+ Add logo"}
+                  <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={logoBusy} style={{ display: "none" }} onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) saveLogo(file);
+                    e.target.value = "";
+                  }} />
+                </label>
+              )}
+              {isOwner && activeCoop?.logoUrl && (
+                <button className="btn btn--ghost btn--sm" disabled={logoBusy} onClick={() => saveLogo(null)}>Remove</button>
+              )}
+            </div>
+            <p style={{ fontSize: "0.75rem", color: "var(--color-text-muted)", marginTop: "0.3rem" }}>
+              A square image works best. It shows on your shop and when its link is shared.
+            </p>
+          </div>
           <div className="form-group">
             <label>Storefront URL</label>
             <input type="text" disabled={!isOwner} value={slugDraft} onChange={(e) => setSlugDraft(e.target.value)} placeholder="your-coop-name" />
