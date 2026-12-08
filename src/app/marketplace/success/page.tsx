@@ -1,8 +1,10 @@
 import Link from "next/link";
+import ClearPaidCart from "@/components/ClearPaidCart";
 
 export default function MarketplaceSuccessPage() {
   return (
     <main style={{ minHeight: "60vh", display: "flex", alignItems: "center", justifyContent: "center", padding: "3rem 1.5rem" }}>
+      <ClearPaidCart />
       <div style={{ maxWidth: 540, textAlign: "center" }}>
         <div style={{ fontSize: "3rem", marginBottom: "1rem" }}>🎉</div>
         <h1 style={{ marginBottom: "1rem" }}>Thank you!</h1>

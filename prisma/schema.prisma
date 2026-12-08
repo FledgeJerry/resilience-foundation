@@ -706,13 +706,22 @@ model Order {
   buyerName           String?
   buyerEmail          String?
   shippingAddress     String?
-  stripeSessionId     String?     @unique
+  // shipping charged for a whole cart checkout is recorded on its first line
+  shippingCents       Int         @default(0)
+  pickup              Boolean     @default(false)
+  stripeSessionId     String?
+  // position within a cart checkout; each cart line is its own Order row
+  lineIndex           Int         @default(0)
+  // buyer's size / special instructions
+  note                String?
   status              OrderStatus @default(PENDING)
   createdAt           DateTime    @default(now())
   updatedAt           DateTime    @updatedAt
 
   listing     Listing                @relation(fields: [listingId], references: [id])
   allocations OrderSplitAllocation[]
+
+  @@unique([stripeSessionId, lineIndex])
 }
 
 model OrderSplitAllocation {

@@ -3,6 +3,9 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import CartLink from "@/components/CartLink";
+import { addToCart } from "@/lib/cart";
+import { MAX_LINE_QTY, MAX_NOTE_CHARS, SHIPPING_CENTS } from "@/lib/cartLimits";
 
 type Listing = { id: string; title: string; slug: string; description: string | null; priceCents: number; images: string[]; type: string; inventory: number | null };
 type CoopStorefront = { id: string; name: string; slug: string; tagline: string | null; logoUrl: string | null; listings: Listing[] };
@@ -16,7 +19,8 @@ export default function ListingDetailPage() {
   const [coop, setCoop] = useState<CoopStorefront | null>(null);
   const [loading, setLoading] = useState(true);
   const [quantity, setQuantity] = useState(1);
-  const [buying, setBuying] = useState(false);
+  const [note, setNote] = useState("");
+  const [added, setAdded] = useState(false);
   const [error, setError] = useState("");
   const [activeImage, setActiveImage] = useState(0);
 
@@ -30,19 +34,15 @@ export default function ListingDetailPage() {
   const listing = coop?.listings.find((l) => l.slug === listingSlug) ?? null;
   const soldOut = listing?.inventory === 0;
 
-  async function handleBuy() {
-    if (!listing) return;
-    setBuying(true);
+  function handleAdd() {
+    if (!coop || !listing) return;
     setError("");
-    const res = await fetch("/api/marketplace/checkout", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ listingId: listing.id, quantity }),
-    });
-    const data = await res.json();
-    setBuying(false);
-    if (!res.ok) return setError(data.error || "Something went wrong");
-    window.location.href = data.url;
+    if (!addToCart(coop.slug, { listingId: listing.id, quantity, note })) {
+      return setError("Your cart is full — check out first");
+    }
+    setAdded(true);
+    setNote("");
+    setQuantity(1);
   }
 
   if (loading) return <p style={{ color: "var(--color-text-muted)" }}>Loading…</p>;
@@ -57,6 +57,7 @@ export default function ListingDetailPage() {
 
   return (
     <div>
+      <CartLink />
       <Link href={`/marketplace/${coop.slug}`} style={{ fontSize: "0.8rem", color: "var(--color-text-muted)", display: "inline-block", marginBottom: "1.5rem" }}>
         ← Back to {coop.name}
       </Link>
@@ -84,6 +85,11 @@ export default function ListingDetailPage() {
           <span className="eyebrow">{coop.name}</span>
           <h1 style={{ marginBottom: "0.5rem" }}>{listing.title}</h1>
           <p style={{ fontSize: "1.4rem", color: "var(--color-dome-gold)", fontWeight: 700, marginBottom: "1.25rem" }}>{dollars(listing.priceCents)}</p>
+          {listing.type === "PHYSICAL" && (
+            <p style={{ fontSize: "0.85rem", color: "var(--color-text-muted)", marginBottom: "1.25rem" }}>
+              Shipping is {dollars(SHIPPING_CENTS)} per order, or pick up locally for free.
+            </p>
+          )}
           {listing.description && <p style={{ color: "var(--color-text-secondary)", lineHeight: 1.7, marginBottom: "1.5rem" }}>{listing.description}</p>}
 
           {soldOut ? (
@@ -93,13 +99,20 @@ export default function ListingDetailPage() {
               {error && <div className="alert alert--error" style={{ marginBottom: "1rem" }}>{error}</div>}
               <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", marginBottom: "1.25rem" }}>
                 <label style={{ margin: 0 }}>Qty</label>
-                <input type="number" min={1} max={listing.inventory ?? 20} value={quantity}
-                  onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
+                <input type="number" min={1} max={Math.min(listing.inventory ?? MAX_LINE_QTY, MAX_LINE_QTY)} value={quantity}
+                  onChange={(e) => setQuantity(Math.max(1, Math.min(MAX_LINE_QTY, Number(e.target.value))))}
                   style={{ width: "80px" }} />
               </div>
-              <button className="btn btn--primary btn--lg" disabled={buying} onClick={handleBuy}>
-                {buying ? "Redirecting…" : "Buy now"}
-              </button>
+              <div className="form-group">
+                <label>Size or special instructions</label>
+                <textarea value={note} maxLength={MAX_NOTE_CHARS} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Large, black" />
+              </div>
+              <button className="btn btn--primary btn--lg" onClick={handleAdd}>Add to cart</button>
+              {added && (
+                <p style={{ marginTop: "1rem" }}>
+                  Added ✓ <Link href="/marketplace/cart">View cart and check out →</Link>
+                </p>
+              )}
             </>
           )}
         </div>

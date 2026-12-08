@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import CartLink from "@/components/CartLink";
 
 type Listing = { id: string; title: string; slug: string; description: string | null; priceCents: number; images: string[]; type: string; inventory: number | null };
 type CoopStorefront = { id: string; name: string; slug: string; tagline: string | null; logoUrl: string | null; listings: Listing[] };
@@ -37,6 +38,7 @@ export default function CoopStorefrontPage() {
 
   return (
     <div>
+      <CartLink />
       <div style={{ display: "flex", alignItems: "center", gap: "1rem", marginBottom: "0.5rem" }}>
         {coop.logoUrl && (
           // eslint-disable-next-line @next/next/no-img-element

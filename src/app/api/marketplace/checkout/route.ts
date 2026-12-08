@@ -2,51 +2,108 @@ import { NextRequest, NextResponse } from "next/server";
 import { stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/prisma";
 import { calculateApplicationFeeCents } from "@/lib/marketplaceFee";
+import { MAX_CART_LINES, MAX_LINE_QTY, MAX_NOTE_CHARS, SHIPPING_CENTS } from "@/lib/cartLimits";
+
+function bad(error: string, status = 400) {
+  return NextResponse.json({ error }, { status });
+}
 
 export async function POST(req: NextRequest) {
   try {
-    const { listingId, quantity = 1 } = await req.json();
-    if (!listingId) return NextResponse.json({ error: "listingId required" }, { status: 400 });
+    const { items, pickup } = await req.json();
+    if (!Array.isArray(items) || items.length === 0) return bad("Your cart is empty");
+    if (items.length > MAX_CART_LINES) return bad(`A cart can hold up to ${MAX_CART_LINES} lines`);
 
-    const listing = await prisma.listing.findUnique({ where: { id: listingId }, include: { coop: true } });
-    if (!listing) return NextResponse.json({ error: "Listing not found" }, { status: 404 });
-    if (listing.status !== "ACTIVE") {
-      return NextResponse.json({ error: "This listing is not available" }, { status: 400 });
-    }
-    if (!listing.coop.stripeConnectAccountId || !listing.coop.stripeConnectOnboarded) {
-      return NextResponse.json({ error: "This co-op hasn't finished setting up payouts yet" }, { status: 400 });
+    const lines = items.map((item) => ({
+      listingId: String(item?.listingId ?? ""),
+      quantity: Math.max(1, Math.min(MAX_LINE_QTY, Math.round(Number(item?.quantity)) || 1)),
+      note: String(item?.note ?? "").trim().slice(0, MAX_NOTE_CHARS),
+    }));
+
+    const listings = await prisma.listing.findMany({
+      where: { id: { in: lines.map((l) => l.listingId) } },
+      include: { coop: true },
+    });
+    const byId = new Map(listings.map((l) => [l.id, l]));
+    if (lines.some((l) => byId.get(l.listingId)?.status !== "ACTIVE")) {
+      return bad("Something in your cart is no longer available");
     }
 
-    const qty = Math.max(1, Math.min(20, Math.round(Number(quantity))));
-    if (listing.inventory != null && listing.inventory < qty) {
-      return NextResponse.json({ error: "Not enough in stock" }, { status: 400 });
+    const coop = listings[0].coop;
+    if (listings.some((l) => l.coopId !== coop.id)) return bad("Check out with one co-op at a time");
+    if (!coop.stripeConnectAccountId || !coop.stripeConnectOnboarded) {
+      return bad("This co-op hasn't finished setting up payouts yet");
     }
 
-    const amountTotalCents = listing.priceCents * qty;
-    const applicationFeeCents = calculateApplicationFeeCents(amountTotalCents);
+    // The same item can be on several lines (different sizes), so check the sum.
+    for (const listing of listings) {
+      const wanted = lines.filter((l) => l.listingId === listing.id).reduce((sum, l) => sum + l.quantity, 0);
+      if (listing.inventory != null && listing.inventory < wanted) return bad(`Not enough "${listing.title}" in stock`);
+    }
+
+    // Fee is rounded per line, matching how the webhook records it.
+    const applicationFeeCents = lines.reduce(
+      (sum, l) => sum + calculateApplicationFeeCents(byId.get(l.listingId)!.priceCents * l.quantity),
+      0
+    );
+
+    // The webhook rebuilds the order from this, at the prices actually charged.
+    const metadata: Record<string, string> = {};
+    lines.forEach((l, i) => {
+      metadata[`i${i}`] = `${l.listingId}|${l.quantity}|${byId.get(l.listingId)!.priceCents}`;
+      if (l.note) metadata[`n${i}`] = l.note;
+    });
+
+    // What shows on the payment in the Stripe Dashboard.
+    const summary = lines.map((l) => `${l.quantity} × ${byId.get(l.listingId)!.title}`).join(", ");
+    const description = `${coop.name} Marketplace — ${summary}`.slice(0, 1000);
+    const hasPhysical = listings.some((l) => l.type === "PHYSICAL");
+    const ships = hasPhysical && pickup !== true;
+    if (ships) metadata.ship = String(SHIPPING_CENTS);
+    if (hasPhysical && !ships) metadata.pickup = "1";
 
     const origin = req.headers.get("origin") || process.env.NEXTAUTH_URL || "https://resilience.foundation";
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ["card"],
       mode: "payment",
-      line_items: [
-        {
+      line_items: lines.map((l) => {
+        const listing = byId.get(l.listingId)!;
+        return {
           price_data: {
             currency: "usd",
-            product_data: { name: listing.title, description: `Sold by ${listing.coop.name}` },
+            product_data: {
+              name: listing.title,
+              description: l.note ? `Sold by ${coop.name} — ${l.note}` : `Sold by ${coop.name}`,
+            },
             unit_amount: listing.priceCents,
           },
-          quantity: qty,
-        },
-      ],
+          quantity: l.quantity,
+        };
+      }),
       payment_intent_data: {
-        transfer_data: { destination: listing.coop.stripeConnectAccountId },
+        description,
+        metadata: { coop: coop.name },
+        transfer_data: { destination: coop.stripeConnectAccountId },
         ...(applicationFeeCents > 0 ? { application_fee_amount: applicationFeeCents } : {}),
       },
       billing_address_collection: "auto",
-      success_url: `${origin}/marketplace/success?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${origin}/marketplace/${listing.coop.slug}/${listing.slug}`,
-      metadata: { listingId: listing.id },
+      ...(ships
+        ? {
+            shipping_address_collection: { allowed_countries: ["US" as const] },
+            shipping_options: [
+              {
+                shipping_rate_data: {
+                  type: "fixed_amount" as const,
+                  display_name: "Shipping",
+                  fixed_amount: { amount: SHIPPING_CENTS, currency: "usd" },
+                },
+              },
+            ],
+          }
+        : {}),
+      success_url: `${origin}/marketplace/success?coop=${coop.slug}&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${origin}/marketplace/cart`,
+      metadata,
     });
 
     return NextResponse.json({ url: session.url });

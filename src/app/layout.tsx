@@ -18,7 +18,7 @@ const merriweather = Merriweather({
 });
 
 export const metadata: Metadata = {
-  title: { default: "resilience.foundation — Build What You Own", template: "%s | resilience.foundation" },
+  title: { default: "resilience.foundation — Own What You Build", template: "%s | resilience.foundation" },
   description: "A guided platform for founding worker-owned cooperatives and building community resilience in Lansing, Michigan and beyond. Co-op handbook wizard, housing roadmap, entrepreneurial journey, governance library.",
   keywords: ["worker cooperative", "co-op handbook", "worker ownership", "Lansing cooperative", "build a co-op", "community resilience", "cooperative economy", "housing roadmap", "entrepreneurial journey"],
   metadataBase: new URL("https://resilience.foundation"),
@@ -26,13 +26,13 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: "resilience.foundation",
-    title: "resilience.foundation — Build What You Own",
+    title: "resilience.foundation — Own What You Build",
     description: "A guided platform for founding worker-owned cooperatives and building community resilience. Co-op handbook, housing, entrepreneurial journey, and more.",
     url: "https://resilience.foundation",
   },
   twitter: {
     card: "summary_large_image",
-    title: "resilience.foundation — Build What You Own",
+    title: "resilience.foundation — Own What You Build",
     description: "A guided platform for founding worker-owned cooperatives and building community resilience.",
   },
 };

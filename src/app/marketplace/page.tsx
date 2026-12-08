@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import CartLink from "@/components/CartLink";
 
 type Listing = {
   id: string; title: string; slug: string; priceCents: number; images: string[]; type: string; inventory: number | null;
@@ -22,6 +23,7 @@ export default function MarketplacePage() {
 
   return (
     <div>
+      <CartLink />
       <span className="eyebrow">Co-op Marketplace</span>
       <h1 style={{ marginBottom: "0.75rem" }}>Shop from worker-owned co-ops.</h1>
       <p style={{ color: "var(--color-text-secondary)", maxWidth: "640px", marginBottom: "1.5rem" }}>

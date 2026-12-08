@@ -64,7 +64,7 @@ export async function PATCH(req: Request) {
 
   const addressChanged = street !== undefined || city !== undefined || state !== undefined || zip !== undefined;
 
-  const RESERVED_SLUGS = ["manage", "success", "all", "co-ops"];
+  const RESERVED_SLUGS = ["manage", "success", "all", "co-ops", "cart"];
   const cleanSlug = slug !== undefined && slug ? slugify(String(slug)) : slug;
   if (cleanSlug) {
     if (RESERVED_SLUGS.includes(cleanSlug)) {

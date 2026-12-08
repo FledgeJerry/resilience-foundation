@@ -3,7 +3,7 @@ import { stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/prisma";
 import { calculateApplicationFeeCents } from "@/lib/marketplaceFee";
 import { computeSplitAllocations } from "@/lib/marketplaceSplits";
-import { sendOrderConfirmation, sendNewOrderNotification } from "@/lib/email";
+import { sendOrderConfirmation, sendNewOrderNotification, type OrderEmailItem } from "@/lib/email";
 
 export async function POST(req: NextRequest) {
   const sig = req.headers.get("stripe-signature");
@@ -31,65 +31,113 @@ export async function POST(req: NextRequest) {
   }
 
   if (event.type === "checkout.session.completed") {
-    const rawSession = event.data.object;
-    const session = await stripe.checkout.sessions.retrieve(rawSession.id, { expand: ["line_items"] });
-    const { listingId } = session.metadata ?? {};
-    if (!listingId) return NextResponse.json({ ok: true }); // not a marketplace checkout
-
-    // Idempotent — skip if already recorded
-    const existing = await prisma.order.findUnique({ where: { stripeSessionId: session.id } });
-    if (existing) return NextResponse.json({ ok: true });
-
-    const listing = await prisma.listing.findUnique({
-      where: { id: listingId },
-      include: { splitRules: true, coop: true },
-    });
-    if (!listing) return NextResponse.json({ ok: true });
-
-    const quantity = session.line_items?.data?.[0]?.quantity ?? 1;
-    const amountTotalCents = session.amount_total ?? 0;
-    const applicationFeeCents = calculateApplicationFeeCents(amountTotalCents);
-    const buyerName = session.customer_details?.name ?? "Guest";
-    const buyerEmail = session.customer_details?.email ?? "";
-
-    const order = await prisma.order.create({
-      data: {
-        listingId: listing.id,
-        coopId: listing.coopId,
-        quantity,
-        unitPriceCents: listing.priceCents,
-        amountTotalCents,
-        applicationFeeCents,
-        buyerName,
-        buyerEmail,
-        stripeSessionId: session.id,
-        status: "PAID",
-      },
-    });
-
-    if (listing.inventory != null) {
-      await prisma.listing.update({
-        where: { id: listing.id },
-        data: { inventory: { decrement: quantity } },
-      });
-    }
-
-    // Snapshot the listing's split rules into this order's allocations — bookkeeping
-    // only, no money actually moves along these lines yet (see plan notes).
-    if (listing.splitRules.length > 0) {
-      const allocations = computeSplitAllocations(listing.splitRules, listing.priceCents, quantity);
-      await prisma.orderSplitAllocation.createMany({
-        data: allocations.map((a) => ({ ...a, orderId: order.id })),
-      });
-    }
-
-    if (buyerEmail) {
-      await sendOrderConfirmation(buyerEmail, buyerName, listing, order).catch(() => {});
-    }
-    if (listing.coop.contactEmail) {
-      await sendNewOrderNotification(listing.coop.contactEmail, listing, { ...order, buyerName, buyerEmail }).catch(() => {});
-    }
+    await recordCheckout(event.data.object);
   }
 
   return NextResponse.json({ ok: true });
+}
+
+type CheckoutSession = Omit<Awaited<ReturnType<typeof stripe.checkout.sessions.retrieve>>, "lastResponse">;
+type PaidLine = { listingId: string; quantity: number; unitPriceCents: number | null; note: string | null };
+
+async function paidLines(session: CheckoutSession): Promise<PaidLine[]> {
+  const metadata = session.metadata ?? {};
+
+  const lines: PaidLine[] = [];
+  for (let i = 0; metadata[`i${i}`]; i++) {
+    const [listingId, quantity, price] = metadata[`i${i}`].split("|");
+    lines.push({ listingId, quantity: Number(quantity), unitPriceCents: Number(price), note: metadata[`n${i}`] ?? null });
+  }
+  if (lines.length) return lines;
+
+  // Checkouts opened before the cart shipped carry a single listingId.
+  if (!metadata.listingId) return []; // not a marketplace checkout
+  const full = await stripe.checkout.sessions.retrieve(session.id, { expand: ["line_items"] });
+  return [{ listingId: metadata.listingId, quantity: full.line_items?.data?.[0]?.quantity ?? 1, unitPriceCents: null, note: null }];
+}
+
+// Where Stripe puts the address depends on the webhook's API version.
+function shippingAddressOf(session: CheckoutSession): string | null {
+  const legacy = (session as { shipping_details?: NonNullable<CheckoutSession["collected_information"]>["shipping_details"] }).shipping_details;
+  const details = session.collected_information?.shipping_details ?? legacy;
+  if (!details?.address) return null;
+  const { line1, line2, city, state, postal_code, country } = details.address;
+  const region = [state, postal_code].filter(Boolean).join(" ");
+  return [details.name, line1, line2, [city, region].filter(Boolean).join(", "), country].filter(Boolean).join("\n");
+}
+
+async function recordCheckout(session: CheckoutSession) {
+  const lines = await paidLines(session);
+  if (!lines.length) return;
+
+  // Idempotent — skip if already recorded
+  if (await prisma.order.findFirst({ where: { stripeSessionId: session.id } })) return;
+
+  const listings = await prisma.listing.findMany({
+    where: { id: { in: lines.map((l) => l.listingId) } },
+    include: { splitRules: true, coop: true },
+  });
+  const byId = new Map(listings.map((l) => [l.id, l]));
+
+  const buyerName = session.customer_details?.name ?? "Guest";
+  const buyerEmail = session.customer_details?.email ?? "";
+  const shippingAddress = shippingAddressOf(session);
+  const shippingCents = Number(session.metadata?.ship ?? 0);
+  const pickup = session.metadata?.pickup === "1";
+  const items: OrderEmailItem[] = [];
+
+  // All lines or none, so a Stripe retry never finds half an order.
+  await prisma.$transaction(async (tx) => {
+    for (const [lineIndex, line] of lines.entries()) {
+      const listing = byId.get(line.listingId);
+      if (!listing) continue;
+
+      const unitPriceCents = line.unitPriceCents ?? listing.priceCents;
+      const amountTotalCents = unitPriceCents * line.quantity;
+
+      const order = await tx.order.create({
+        data: {
+          listingId: listing.id,
+          coopId: listing.coopId,
+          quantity: line.quantity,
+          unitPriceCents,
+          amountTotalCents,
+          applicationFeeCents: calculateApplicationFeeCents(amountTotalCents),
+          buyerName,
+          buyerEmail,
+          shippingAddress,
+          shippingCents: items.length === 0 ? shippingCents : 0,
+          pickup,
+          stripeSessionId: session.id,
+          lineIndex,
+          note: line.note,
+          status: "PAID",
+        },
+      });
+
+      if (listing.inventory != null) {
+        await tx.listing.update({ where: { id: listing.id }, data: { inventory: { decrement: line.quantity } } });
+      }
+
+      // Snapshot the listing's split rules into this order's allocations — bookkeeping
+      // only, no money actually moves along these lines yet (see plan notes).
+      if (listing.splitRules.length > 0) {
+        const allocations = computeSplitAllocations(listing.splitRules, unitPriceCents, line.quantity);
+        await tx.orderSplitAllocation.createMany({
+          data: allocations.map((a) => ({ ...a, orderId: order.id })),
+        });
+      }
+
+      items.push({ title: listing.title, quantity: line.quantity, amountTotalCents, note: line.note });
+    }
+  });
+
+  const coop = listings[0]?.coop;
+  if (!coop || !items.length) return;
+  if (buyerEmail) {
+    await sendOrderConfirmation(buyerEmail, buyerName, coop.name, items, { shippingAddress, shippingCents, pickup }).catch(() => {});
+  }
+  if (coop.contactEmail) {
+    await sendNewOrderNotification(coop.contactEmail, { name: buyerName, email: buyerEmail }, items, { shippingAddress, shippingCents, pickup }).catch(() => {});
+  }
 }

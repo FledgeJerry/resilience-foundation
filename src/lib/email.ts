@@ -3,25 +3,50 @@ import { Resend } from "resend";
 const FROM = "resilience.foundation <hello@resilience.foundation>";
 const SITE = "https://resilience.foundation";
 
-type OrderEmailListing = { title: string; coop: { name: string } };
-type OrderEmailOrder = { quantity: number; amountTotalCents: number };
+export type OrderEmailItem = { title: string; quantity: number; amountTotalCents: number; note: string | null };
 
 function money(cents: number) {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
+function esc(text: string) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+export type OrderEmailDelivery = { shippingAddress: string | null; shippingCents: number; pickup: boolean };
+
+function itemList(items: OrderEmailItem[], shippingCents: number) {
+  const rows = items.map((i) => `
+          <p style="color:#374151;line-height:1.6;margin:0 0 0.75rem;">
+            ${i.quantity} &times; <strong>${esc(i.title)}</strong> — ${money(i.amountTotalCents)}
+            ${i.note ? `<br/><span style="color:#6B7280;">Note: ${esc(i.note)}</span>` : ""}
+          </p>`).join("");
+  const total = items.reduce((sum, i) => sum + i.amountTotalCents, shippingCents);
+  const shipping = shippingCents ? `<p style="color:#374151;margin:0 0 0.75rem;">Shipping — ${money(shippingCents)}</p>` : "";
+  return `${rows}
+          ${shipping}
+          <p style="color:#374151;margin:0 0 1rem;"><strong>Total ${money(total)}</strong></p>`;
+}
+
+function delivery({ shippingAddress: address, pickup }: OrderEmailDelivery) {
+  if (pickup) return `<p style="color:#374151;line-height:1.6;margin:0 0 1rem;"><strong>Local pickup</strong> — no shipping.</p>`;
+  if (!address) return "";
+  return `<p style="color:#374151;line-height:1.6;margin:0 0 1rem;">Ship to:<br/>${esc(address).replace(/\n/g, "<br/>")}</p>`;
+}
+
 export async function sendOrderConfirmation(
   buyerEmail: string,
   buyerName: string,
-  listing: OrderEmailListing,
-  order: OrderEmailOrder
+  coopName: string,
+  items: OrderEmailItem[],
+  fulfillment: OrderEmailDelivery
 ) {
   const resend = new Resend(process.env.RESEND_API_KEY);
 
   await resend.emails.send({
     from: FROM,
     to: buyerEmail,
-    subject: `Your order from ${listing.coop.name}`,
+    subject: `Your order from ${coopName}`,
     html: `
       <div style="font-family:sans-serif;max-width:560px;margin:0 auto;color:#1C2B3A;">
         <div style="background:#163044;padding:2rem;border-radius:8px 8px 0 0;text-align:center;">
@@ -31,15 +56,14 @@ export async function sendOrderConfirmation(
           <p style="color:#9AB0C8;font-size:0.9rem;margin:0.5rem 0 0;">Co-op Marketplace</p>
         </div>
         <div style="background:#ffffff;padding:2rem;border-radius:0 0 8px 8px;border:1px solid #e5e7eb;">
-          <p style="font-size:1rem;margin:0 0 1rem;">Hi ${buyerName || "there"},</p>
+          <p style="font-size:1rem;margin:0 0 1rem;">Hi ${esc(buyerName || "there")},</p>
           <p style="color:#374151;line-height:1.6;margin:0 0 1rem;">
-            Thanks for your order from <strong>${listing.coop.name}</strong>:
+            Thanks for your order from <strong>${esc(coopName)}</strong>:
           </p>
+          ${itemList(items, fulfillment.shippingCents)}
+          ${delivery(fulfillment)}
           <p style="color:#374151;line-height:1.6;margin:0 0 1rem;">
-            ${order.quantity} &times; ${listing.title} — <strong>${money(order.amountTotalCents)}</strong>
-          </p>
-          <p style="color:#374151;line-height:1.6;margin:0 0 1rem;">
-            ${listing.coop.name} will be in touch about fulfillment.
+            ${esc(coopName)} will be in touch ${fulfillment.pickup ? "to arrange pickup" : "about fulfillment"}.
           </p>
           <hr style="border:none;border-top:1px solid #e5e7eb;margin:1.5rem 0;"/>
           <p style="color:#9CA3AF;font-size:0.75rem;margin:0;">
@@ -55,15 +79,16 @@ export async function sendOrderConfirmation(
 
 export async function sendNewOrderNotification(
   coopEmail: string,
-  listing: OrderEmailListing,
-  order: OrderEmailOrder & { buyerName: string; buyerEmail: string }
+  buyer: { name: string; email: string },
+  items: OrderEmailItem[],
+  fulfillment: OrderEmailDelivery
 ) {
   const resend = new Resend(process.env.RESEND_API_KEY);
 
   await resend.emails.send({
     from: FROM,
     to: coopEmail,
-    subject: `New order: ${listing.title}`,
+    subject: `New order: ${items[0].title}${items.length > 1 ? ` + ${items.length - 1} more` : ""}`,
     html: `
       <div style="font-family:sans-serif;max-width:560px;margin:0 auto;color:#1C2B3A;">
         <div style="background:#163044;padding:2rem;border-radius:8px 8px 0 0;text-align:center;">
@@ -73,11 +98,10 @@ export async function sendNewOrderNotification(
           <p style="color:#9AB0C8;font-size:0.9rem;margin:0.5rem 0 0;">New marketplace order</p>
         </div>
         <div style="background:#ffffff;padding:2rem;border-radius:0 0 8px 8px;border:1px solid #e5e7eb;">
+          ${itemList(items, fulfillment.shippingCents)}
+          ${delivery(fulfillment)}
           <p style="color:#374151;line-height:1.6;margin:0 0 1rem;">
-            ${order.quantity} &times; <strong>${listing.title}</strong> — ${money(order.amountTotalCents)}
-          </p>
-          <p style="color:#374151;line-height:1.6;margin:0 0 1rem;">
-            Buyer: ${order.buyerName} (${order.buyerEmail})
+            Buyer: ${esc(buyer.name)} (${esc(buyer.email)})
           </p>
         </div>
       </div>
@@ -99,7 +123,7 @@ export async function sendInvite(email: string) {
           <h1 style="color:#F4F1E8;font-size:1.5rem;margin:0;">
             resilience<span style="color:#E8C84A;">.</span>foundation
           </h1>
-          <p style="color:#9AB0C8;font-size:0.9rem;margin:0.5rem 0 0;">Build What You Own</p>
+          <p style="color:#9AB0C8;font-size:0.9rem;margin:0.5rem 0 0;">Own What You Build</p>
         </div>
         <div style="background:#ffffff;padding:2rem;border-radius:0 0 8px 8px;border:1px solid #e5e7eb;">
           <p style="font-size:1rem;margin:0 0 1rem;">Hi there,</p>

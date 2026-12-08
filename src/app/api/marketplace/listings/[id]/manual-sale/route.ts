@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requireCoopMember } from "@/lib/coopAuth";
 import { computeSplitAllocations } from "@/lib/marketplaceSplits";
+import { MAX_NOTE_CHARS } from "@/lib/cartLimits";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -21,7 +22,7 @@ export async function POST(req: Request, { params }: Params) {
     const membership = await requireCoopMember(session.user.id, listing.coopId);
     if (!membership) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-    const { quantity = 1, buyerName } = await req.json();
+    const { quantity = 1, buyerName, note } = await req.json();
     const qty = Math.max(1, Math.min(999, Math.round(Number(quantity))));
     if (listing.inventory != null && listing.inventory < qty) {
       return NextResponse.json({ error: "Not enough in stock" }, { status: 400 });
@@ -39,6 +40,7 @@ export async function POST(req: Request, { params }: Params) {
         applicationFeeCents: 0,
         channel: "MANUAL",
         buyerName: buyerName?.trim() || null,
+        note: String(note ?? "").trim().slice(0, MAX_NOTE_CHARS) || null,
         status: "PAID",
       },
     });

@@ -25,6 +25,11 @@ type Allocation = {
   recipientUser: { name: string | null; email: string } | null;
 };
 
+type OrderRow = {
+  id: string; quantity: number; amountTotalCents: number; channel: "STRIPE" | "MANUAL"; note: string | null;
+  buyerName: string | null; buyerEmail: string | null; shippingAddress: string | null; shippingCents: number; pickup: boolean; createdAt: string; listing: { title: string };
+};
+
 const EMPTY_FORM = {
   title: "", description: "", type: "PHYSICAL" as Listing["type"],
   price: "", inventory: "", deliveryInstructions: "",
@@ -52,7 +57,8 @@ function MarketplaceManage() {
   const [coops, setCoops] = useState<Coop[]>([]);
   const [coopId, setCoopId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"listings" | "storefront" | "payouts">("listings");
+  const [tab, setTab] = useState<"listings" | "orders" | "storefront" | "payouts">("listings");
+  const [orders, setOrders] = useState<OrderRow[]>([]);
 
   const [listings, setListings] = useState<Listing[]>([]);
   const [connect, setConnect] = useState<{ onboarded: boolean; accountId: string | null } | null>(null);
@@ -68,6 +74,7 @@ function MarketplaceManage() {
   const [manualSaleFor, setManualSaleFor] = useState<string | null>(null);
   const [manualQty, setManualQty] = useState("1");
   const [manualBuyer, setManualBuyer] = useState("");
+  const [manualNote, setManualNote] = useState("");
   const [manualSaving, setManualSaving] = useState(false);
   const [manualError, setManualError] = useState("");
 
@@ -110,6 +117,12 @@ function MarketplaceManage() {
     refreshListings(coopId);
     refreshConnect(coopId);
   }, [coopId]);
+
+  useEffect(() => {
+    if (!coopId || tab !== "orders") return;
+    setOrders([]);
+    fetch(`/api/marketplace/coops/${coopId}/orders`).then(async (r) => { if (r.ok) setOrders(await r.json()); });
+  }, [coopId, tab]);
 
   useEffect(() => {
     if (!coopId || tab !== "payouts") return;
@@ -186,6 +199,7 @@ function MarketplaceManage() {
     setManualSaleFor(listing.id);
     setManualQty("1");
     setManualBuyer("");
+    setManualNote("");
     setManualError("");
   }
 
@@ -196,7 +210,7 @@ function MarketplaceManage() {
     const res = await fetch(`/api/marketplace/listings/${listing.id}/manual-sale`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ quantity: Number(manualQty) || 1, buyerName: manualBuyer }),
+      body: JSON.stringify({ quantity: Number(manualQty) || 1, buyerName: manualBuyer, note: manualNote }),
     });
     const data = await res.json();
     setManualSaving(false);
@@ -290,9 +304,9 @@ function MarketplaceManage() {
       )}
 
       <div className="tabs">
-        {(["listings", "storefront", "payouts"] as const).map((t) => (
+        {(["listings", "orders", "storefront", "payouts"] as const).map((t) => (
           <button key={t} className={`tab-btn ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-            {t === "listings" ? "Listings" : t === "storefront" ? "Storefront" : "Payouts"}
+            {t === "listings" ? "Listings" : t === "orders" ? "Orders" : t === "storefront" ? "Storefront" : "Payouts"}
           </button>
         ))}
       </div>
@@ -404,6 +418,7 @@ function MarketplaceManage() {
                       <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
                         <input type="number" min={1} value={manualQty} onChange={(e) => setManualQty(e.target.value)} style={{ width: "80px" }} placeholder="Qty" />
                         <input type="text" value={manualBuyer} onChange={(e) => setManualBuyer(e.target.value)} style={{ flex: 1, minWidth: "140px" }} placeholder="Buyer name (optional)" />
+                        <input type="text" value={manualNote} onChange={(e) => setManualNote(e.target.value)} style={{ flex: 1, minWidth: "140px" }} placeholder="Size / notes (optional)" />
                         <button className="btn btn--secondary btn--sm" disabled={manualSaving} onClick={() => submitManualSale(listing)}>
                           {manualSaving ? "Recording…" : "Record sale"}
                         </button>
@@ -463,6 +478,39 @@ function MarketplaceManage() {
               );
             })}
           </div>
+        </div>
+      )}
+
+      {tab === "orders" && (
+        <div className="card">
+          <p style={{ fontWeight: 600, marginBottom: "1rem" }}>Recent orders</p>
+          {orders.length === 0 ? (
+            <p style={{ color: "var(--color-text-muted)" }}>Nothing here yet.</p>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table className="ll-table">
+                <thead>
+                  <tr><th>Date</th><th>Buyer</th><th>Item</th><th>Qty</th><th>Size / instructions</th><th>Ship to</th><th>Total</th><th>Sale</th></tr>
+                </thead>
+                <tbody>
+                  {orders.map((o) => (
+                    <tr key={o.id}>
+                      <td>{new Date(o.createdAt).toLocaleString()}</td>
+                      <td>{o.buyerName || "—"}{o.buyerEmail && <><br /><a href={`mailto:${o.buyerEmail}`}>{o.buyerEmail}</a></>}</td>
+                      <td>{o.listing.title}</td>
+                      <td>{o.quantity}</td>
+                      <td>{o.note || "—"}</td>
+                      <td style={{ whiteSpace: "pre-line" }}>{o.pickup ? "Local pickup" : o.shippingAddress || "—"}</td>
+                      <td style={{ fontVariantNumeric: "tabular-nums" }}>{dollars(o.amountTotalCents)}
+                        {o.shippingCents > 0 && <><br />+ {dollars(o.shippingCents)} shipping</>}
+                      </td>
+                      <td>{o.channel === "MANUAL" ? "In person" : "Online"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
