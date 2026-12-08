@@ -28,7 +28,7 @@ type Allocation = {
 };
 
 type OrderRow = {
-  id: string; quantity: number; amountTotalCents: number; channel: "STRIPE" | "MANUAL"; note: string | null;
+  id: string; status: "PENDING" | "PAID" | "FULFILLED" | "REFUNDED" | "CANCELLED"; quantity: number; amountTotalCents: number; channel: "STRIPE" | "MANUAL"; note: string | null;
   buyerName: string | null; buyerEmail: string | null; shippingAddress: string | null; shippingCents: number; pickup: boolean; applicationFeeCents: number; createdAt: string; listing: { title: string }; allocations: { paidOut: boolean }[];
 };
 
@@ -61,6 +61,7 @@ function MarketplaceManage() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<"listings" | "orders" | "storefront" | "payouts">("listings");
   const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [toFulfillOnly, setToFulfillOnly] = useState(false);
 
   const [listings, setListings] = useState<Listing[]>([]);
   const [connect, setConnect] = useState<{ onboarded: boolean; accountId: string | null } | null>(null);
@@ -291,6 +292,17 @@ function MarketplaceManage() {
     } finally {
       setLogoBusy(false);
     }
+  }
+
+  async function setFulfilled(order: OrderRow, fulfilled: boolean) {
+    const res = await fetch(`/api/marketplace/orders/${order.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fulfilled }),
+    });
+    const data = await res.json();
+    if (!res.ok) return alert(data.error || "Could not update the order");
+    setOrders((list) => list.map((o) => (o.id === order.id ? { ...o, status: data.status } : o)));
   }
 
   async function deleteOrder(order: OrderRow) {
@@ -540,7 +552,15 @@ function MarketplaceManage() {
 
       {tab === "orders" && (
         <div className="card">
-          <p style={{ fontWeight: 600, marginBottom: "1rem" }}>Recent orders</p>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap", marginBottom: "1rem" }}>
+            <p style={{ fontWeight: 600, margin: 0 }}>
+              Recent orders — {orders.filter((o) => o.status === "PAID").length} to fulfill
+            </p>
+            <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem", margin: 0 }}>
+              <input type="checkbox" checked={toFulfillOnly} onChange={(e) => setToFulfillOnly(e.target.checked)} style={{ width: "auto" }} />
+              Not yet fulfilled only
+            </label>
+          </div>
           {orders.some((o) => o.allocations.length === 0) && (
             <div className="alert alert--info" style={{ marginBottom: "1rem" }}>
               ⚠ {orders.filter((o) => o.allocations.length === 0).length} order(s) below have no revenue split, so nothing from them is in the payout ledger.
@@ -553,11 +573,27 @@ function MarketplaceManage() {
             <div style={{ overflowX: "auto" }}>
               <table className="ll-table">
                 <thead>
-                  <tr><th>Date</th><th>Buyer</th><th>Item</th><th>Qty</th><th>Size / instructions</th><th>Ship to</th><th>Total</th><th>Sale</th><th></th></tr>
+                  <tr><th>Status</th><th>Date</th><th>Buyer</th><th>Item</th><th>Qty</th><th>Size / instructions</th><th>Ship to</th><th>Total</th><th>Sale</th><th></th></tr>
                 </thead>
                 <tbody>
-                  {orders.map((o) => (
+                  {orders.filter((o) => !toFulfillOnly || o.status === "PAID").map((o) => (
                     <tr key={o.id}>
+                      <td>
+                        {o.status === "PAID" || o.status === "FULFILLED" ? (
+                          <>
+                            <span className={`badge badge--${o.status === "FULFILLED" ? "teal" : "gold"}`}>
+                              {o.status === "FULFILLED" ? "✓ Fulfilled" : "To fulfill"}
+                            </span>
+                            <br />
+                            <button className="btn btn--ghost btn--sm" style={{ marginTop: "0.4rem", whiteSpace: "nowrap" }}
+                              onClick={() => setFulfilled(o, o.status !== "FULFILLED")}>
+                              {o.status === "FULFILLED" ? "Undo" : "Mark fulfilled"}
+                            </button>
+                          </>
+                        ) : (
+                          <span className="badge badge--muted">{o.status.toLowerCase()}</span>
+                        )}
+                      </td>
                       <td>{new Date(o.createdAt).toLocaleString()}</td>
                       <td>{o.buyerName || "—"}{o.buyerEmail && <><br /><a href={`mailto:${o.buyerEmail}`}>{o.buyerEmail}</a></>}</td>
                       <td>

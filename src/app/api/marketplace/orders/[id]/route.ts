@@ -1,9 +1,37 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { requireCoopOwner } from "@/lib/coopAuth";
+import { requireCoopMember, requireCoopOwner } from "@/lib/coopAuth";
 
 type Params = { params: Promise<{ id: string }> };
+
+// Marks an order fulfilled (handed over or shipped), or undoes that. Any co-op
+// member can do it, for online and in-person sales alike.
+export async function PATCH(req: Request, { params }: Params) {
+  try {
+    const session = await auth();
+    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const { id } = await params;
+    const order = await prisma.order.findUnique({ where: { id } });
+    if (!order) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+    const membership = await requireCoopMember(session.user.id, order.coopId);
+    if (!membership) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+
+    const { fulfilled } = await req.json();
+    if (typeof fulfilled !== "boolean") return NextResponse.json({ error: "fulfilled must be true or false" }, { status: 400 });
+    if (order.status !== "PAID" && order.status !== "FULFILLED") {
+      return NextResponse.json({ error: `A ${order.status.toLowerCase()} order can't be marked fulfilled` }, { status: 400 });
+    }
+
+    const updated = await prisma.order.update({ where: { id }, data: { status: fulfilled ? "FULFILLED" : "PAID" } });
+    return NextResponse.json({ status: updated.status });
+  } catch (err) {
+    console.error("PATCH /api/marketplace/orders/[id] error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}
 
 // Permanently removes an order; its split allocations cascade with it. This is
 // bookkeeping only — it never refunds a card payment.

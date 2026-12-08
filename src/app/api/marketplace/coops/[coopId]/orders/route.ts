@@ -17,7 +17,7 @@ export async function GET(_req: Request, { params }: Params) {
     const orders = await prisma.order.findMany({
       where: { coopId },
       select: {
-        id: true, quantity: true, amountTotalCents: true, channel: true, note: true,
+        id: true, status: true, quantity: true, amountTotalCents: true, channel: true, note: true,
         buyerName: true, buyerEmail: true, shippingAddress: true, shippingCents: true, pickup: true, applicationFeeCents: true, createdAt: true, listing: { select: { title: true } },
         allocations: { select: { paidOut: true } },
       },
