@@ -59,6 +59,7 @@ model User {
   listingsCreated     Listing[]
   splitRuleCredits    SplitRule[]
   orderAllocations    OrderSplitAllocation[]
+  heldPayees Payee[]
 }
 
 model Coop {
@@ -89,6 +90,7 @@ model Coop {
   members         CoopMember[]
   handbookEntries HandbookEntry[]
   listings        Listing[]
+  payees          Payee[]
 }
 
 model CoopMember {
@@ -678,11 +680,32 @@ model Listing {
   @@unique([coopId, slug])
 }
 
+// Who a share of a sale belongs to. Kept apart from who receives the money: a
+// child's payee is held by a parent's account.
+model Payee {
+  id           String   @id @default(cuid())
+  coopId       String
+  name         String
+  holderUserId String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  coop        Coop                   @relation(fields: [coopId], references: [id], onDelete: Cascade)
+  holderUser  User?                  @relation(fields: [holderUserId], references: [id], onDelete: SetNull)
+  splitRules  SplitRule[]
+  allocations OrderSplitAllocation[]
+
+  @@unique([coopId, name])
+}
+
 model SplitRule {
   id              String    @id @default(cuid())
   listingId       String
   label           String
   recipientUserId String?
+  payeeId         String?
+  // the maker's share: no payee until someone is named on the order
+  isWorker        Boolean   @default(false)
   unitType        SplitUnit
   // basis points (1/100 of a percent) for PERCENT, cents for FIXED_CENTS
   value           Int
@@ -692,6 +715,7 @@ model SplitRule {
 
   listing       Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
   recipientUser User?   @relation(fields: [recipientUserId], references: [id], onDelete: SetNull)
+  payee         Payee?  @relation(fields: [payeeId], references: [id], onDelete: NoAction)
 }
 
 model Order {
@@ -729,11 +753,16 @@ model OrderSplitAllocation {
   orderId         String
   label           String
   recipientUserId String?
+  payeeId         String?
   amountCents     Int
+  isWorker        Boolean   @default(false)
+  // how many of the order's units a worker share covers
+  workerUnits     Int?
   paidOut         Boolean   @default(false)
   paidOutAt       DateTime?
   createdAt       DateTime  @default(now())
 
-  order         Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  recipientUser User? @relation(fields: [recipientUserId], references: [id], onDelete: SetNull)
+  order         Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  recipientUser User?  @relation(fields: [recipientUserId], references: [id], onDelete: SetNull)
+  payee         Payee? @relation(fields: [payeeId], references: [id], onDelete: NoAction)
 }

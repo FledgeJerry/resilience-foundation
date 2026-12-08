@@ -5,6 +5,8 @@ import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { slugify } from "@/lib/slugify";
 import ListingEditor from "@/components/ListingEditor";
+import WorkerPicker from "@/components/WorkerPicker";
+import PayeesPanel, { type Payee, type PayeeLabel } from "@/components/PayeesPanel";
 import type { LabelTotal } from "@/lib/allocationSummary";
 
 type Coop = {
@@ -12,7 +14,7 @@ type Coop = {
   contactEmail?: string | null;
   slug?: string | null; tagline?: string | null; logoUrl?: string | null;
 };
-type SplitRule = { id?: string; label: string; recipientUserId?: string | null; unitType: "PERCENT" | "FIXED_CENTS"; value: number };
+type SplitRule = { id?: string; label: string; payeeId?: string | null; isWorker?: boolean; unitType: "PERCENT" | "FIXED_CENTS"; value: number };
 // input holds the raw text as typed, kept separate from value (cents/basis-points) so
 // reformatting on every keystroke doesn't fight the user mid-type (e.g. entering "10").
 type SplitDraftRow = SplitRule & { input: string };
@@ -22,15 +24,27 @@ type Listing = {
   inventory: number | null; deliveryInstructions: string | null; splitRules: SplitRule[];
 };
 type Allocation = {
-  id: string; label: string; amountCents: number; paidOut: boolean;
+  id: string; label: string; amountCents: number; paidOut: boolean; isWorker: boolean; workerUnits: number | null;
   order: { buyerName: string | null; channel: "STRIPE" | "MANUAL"; createdAt: string; listing: { title: string } };
-  recipientUser: { name: string | null; email: string } | null;
+  payee: { name: string; holderUser: { name: string | null; email: string } | null } | null;
 };
 
 type OrderRow = {
   id: string; status: "PENDING" | "PAID" | "FULFILLED" | "REFUNDED" | "CANCELLED"; quantity: number; amountTotalCents: number; channel: "STRIPE" | "MANUAL"; note: string | null;
-  buyerName: string | null; buyerEmail: string | null; shippingAddress: string | null; shippingCents: number; pickup: boolean; applicationFeeCents: number; createdAt: string; listing: { title: string }; allocations: { paidOut: boolean }[];
+  buyerName: string | null; buyerEmail: string | null; shippingAddress: string | null; shippingCents: number; pickup: boolean; applicationFeeCents: number; createdAt: string; listing: { title: string; splitRules: { id: string }[] };
+  allocations: { paidOut: boolean; isWorker: boolean; payeeId: string | null; workerUnits: number | null; payee: { name: string } | null }[];
 };
+
+const WORKER = "worker";
+
+// An order involves a worker if it has a worker share, or its item has one now.
+function hasWorkerShare(o: OrderRow) {
+  return o.allocations.some((a) => a.isWorker) || (o.listing.splitRules.length > 0 && (o.status === "PAID" || o.status === "FULFILLED"));
+}
+function needsWorker(o: OrderRow) {
+  const shares = o.allocations.filter((a) => a.isWorker);
+  return hasWorkerShare(o) && (shares.length === 0 || shares.some((a) => !a.payeeId));
+}
 
 const EMPTY_FORM = {
   title: "", description: "", type: "PHYSICAL" as Listing["type"],
@@ -68,6 +82,11 @@ function MarketplaceManage() {
   const [allocations, setAllocations] = useState<Allocation[]>([]);
   const [unpaidOnly, setUnpaidOnly] = useState(true);
   const [labelTotals, setLabelTotals] = useState<LabelTotal[]>([]);
+  const [payeeData, setPayeeData] = useState<{ payees: Payee[]; labels: PayeeLabel[] }>({ payees: [], labels: [] });
+  const [splitError, setSplitError] = useState("");
+  const [needsWorkerOnly, setNeedsWorkerOnly] = useState(false);
+  const [workerFor, setWorkerFor] = useState<{ id: string; fulfil: boolean } | null>(null);
+  const [manualWorker, setManualWorker] = useState("");
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [creating, setCreating] = useState(false);
@@ -119,8 +138,14 @@ function MarketplaceManage() {
     fetch(`/api/marketplace/coops/${id}/allocations?unpaidOnly=${unpaid}`).then((r) => r.json()).then(setAllocations);
   }
 
+  function refreshPayees(id: string) {
+    fetch(`/api/marketplace/coops/${id}/payees`).then(async (r) => setPayeeData(r.ok ? await r.json() : { payees: [], labels: [] }));
+  }
+
   useEffect(() => {
     if (!coopId) return;
+    setPayeeData({ payees: [], labels: [] });
+    refreshPayees(coopId);
     refreshListings(coopId);
     refreshConnect(coopId);
   }, [coopId]);
@@ -128,11 +153,14 @@ function MarketplaceManage() {
   useEffect(() => {
     if (!coopId || tab !== "orders") return;
     setOrders([]);
+    setWorkerFor(null);
+    refreshPayees(coopId);
     fetch(`/api/marketplace/coops/${coopId}/orders`).then(async (r) => { if (r.ok) setOrders(await r.json()); });
   }, [coopId, tab]);
 
   useEffect(() => {
     if (!coopId || tab !== "payouts") return;
+    refreshPayees(coopId);
     refreshAllocations(coopId, unpaidOnly);
   }, [coopId, tab, unpaidOnly]);
 
@@ -207,7 +235,9 @@ function MarketplaceManage() {
     setManualQty("1");
     setManualBuyer("");
     setManualNote("");
+    setManualWorker("");
     setManualError("");
+    if (coopId) refreshPayees(coopId);
   }
 
   async function submitManualSale(listing: Listing) {
@@ -217,7 +247,7 @@ function MarketplaceManage() {
     const res = await fetch(`/api/marketplace/listings/${listing.id}/manual-sale`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ quantity: Number(manualQty) || 1, buyerName: manualBuyer, note: manualNote }),
+      body: JSON.stringify({ quantity: Number(manualQty) || 1, buyerName: manualBuyer, note: manualNote, workerPayeeId: manualWorker || null }),
     });
     const data = await res.json();
     setManualSaving(false);
@@ -228,17 +258,21 @@ function MarketplaceManage() {
 
   function openSplitEditor(listing: Listing) {
     setEditingSplits(listing.id);
+    setSplitError("");
+    if (coopId) refreshPayees(coopId);
     setSplitDraft(listing.splitRules.map((r) => ({ ...r, input: (r.value / 100).toFixed(2) })));
   }
 
   async function saveSplits(listing: Listing) {
     if (!coopId) return;
-    const rules = splitDraft.map((row) => ({ label: row.label, recipientUserId: row.recipientUserId, unitType: row.unitType, value: row.value }));
-    await fetch(`/api/marketplace/listings/${listing.id}/splits`, {
+    const rules = splitDraft.map((row) => ({ payeeId: row.payeeId, isWorker: !!row.isWorker, unitType: row.unitType, value: row.value }));
+    if (rules.some((r) => !r.payeeId && !r.isWorker)) return setSplitError("Choose a payee for every split");
+    const res = await fetch(`/api/marketplace/listings/${listing.id}/splits`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ rules }),
     });
+    if (!res.ok) return setSplitError((await res.json()).error || "Could not save the splits");
     setEditingSplits(null);
     refreshListings(coopId);
   }
@@ -305,6 +339,26 @@ function MarketplaceManage() {
     setOrders((list) => list.map((o) => (o.id === order.id ? { ...o, status: data.status } : o)));
   }
 
+  async function reloadOrders() {
+    const res = await fetch(`/api/marketplace/coops/${coopId}/orders`);
+    if (res.ok) setOrders(await res.json());
+  }
+
+  async function saveWorkers(order: OrderRow, workers: { payeeId: string; quantity: number }[], fulfil: boolean) {
+    // Nothing named and nothing to clear: don't touch the splits.
+    if (workers.length || order.allocations.some((a) => a.isWorker && a.payeeId)) {
+      const res = await fetch(`/api/marketplace/orders/${order.id}/workers`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ workers }),
+      });
+      if (!res.ok) return alert((await res.json()).error || "Could not save the worker");
+    }
+    if (fulfil) await setFulfilled(order, true);
+    setWorkerFor(null);
+    await reloadOrders();
+  }
+
   async function deleteOrder(order: OrderRow) {
     const warnings = [`Permanently delete this order for ${order.quantity} × ${order.listing.title}? Its revenue splits are deleted too.`];
     if (order.allocations.some((a) => a.paidOut)) warnings.push("Some of its splits are marked PAID — that payment record will be lost.");
@@ -320,11 +374,12 @@ function MarketplaceManage() {
 
   async function togglePaidOut(allocation: Allocation) {
     if (!coopId) return;
-    await fetch(`/api/marketplace/allocations/${allocation.id}`, {
+    const res = await fetch(`/api/marketplace/allocations/${allocation.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ paidOut: !allocation.paidOut }),
     });
+    if (!res.ok) return alert((await res.json()).error || "Could not update");
     refreshAllocations(coopId, unpaidOnly);
   }
 
@@ -486,6 +541,12 @@ function MarketplaceManage() {
                         <input type="text" inputMode="numeric" pattern="[0-9]*" aria-label="Quantity" value={manualQty} onFocus={(e) => e.target.select()} onChange={(e) => setManualQty(e.target.value.replace(/\D/g, ""))} style={{ width: "80px" }} placeholder="Qty" />
                         <input type="text" value={manualBuyer} onChange={(e) => setManualBuyer(e.target.value)} style={{ flex: 1, minWidth: "140px" }} placeholder="Buyer name (optional)" />
                         <input type="text" value={manualNote} onChange={(e) => setManualNote(e.target.value)} style={{ flex: 1, minWidth: "140px" }} placeholder="Size / notes (optional)" />
+                        {listing.splitRules.some((r) => r.isWorker) && (
+                          <select aria-label="Worker who made it" value={manualWorker} onChange={(e) => setManualWorker(e.target.value)} style={{ width: "auto" }}>
+                            <option value="">Worker not known yet</option>
+                            {payeeData.payees.map((p) => <option key={p.id} value={p.id}>Made by {p.name}</option>)}
+                          </select>
+                        )}
                         <button className="btn btn--secondary btn--sm" disabled={manualSaving} onClick={() => submitManualSale(listing)}>
                           {manualSaving ? "Recording…" : "Record sale"}
                         </button>
@@ -503,11 +564,21 @@ function MarketplaceManage() {
                       <p style={{ fontSize: "0.8rem", fontWeight: 600, color: "var(--color-text-secondary)", marginBottom: "0.5rem" }}>
                         How this sale&apos;s proceeds get divided internally (bookkeeping only — no money moves automatically yet):
                       </p>
+                      {splitError && <div className="alert alert--error" style={{ marginBottom: "0.5rem" }}>{splitError}</div>}
+                      {payeeData.payees.length === 0 && (
+                        <div className="alert alert--info" style={{ marginBottom: "0.5rem" }}>
+                          No payees yet. {isOwner ? "Add them" : "Ask the co-op owner to add them"} in the Payouts tab first.
+                        </div>
+                      )}
                       {splitDraft.map((rule, i) => (
                         <div key={i} style={{ display: "flex", gap: "0.5rem", marginBottom: "0.5rem", alignItems: "center" }}>
-                          <input type="text" placeholder="Label (e.g. Supply fund)" value={rule.label}
-                            onChange={(e) => setSplitDraft((d) => d.map((r, j) => j === i ? { ...r, label: e.target.value } : r))}
-                            style={{ flex: 2 }} />
+                          <select aria-label="Payee" value={rule.isWorker ? WORKER : rule.payeeId ?? ""}
+                            onChange={(e) => setSplitDraft((d) => d.map((r, j) => j === i ? { ...r, isWorker: e.target.value === WORKER, payeeId: e.target.value === WORKER ? null : e.target.value } : r))}
+                            style={{ flex: 2, minWidth: 0 }}>
+                            <option value="">{rule.label ? `Choose payee (was “${rule.label}”)` : "Choose payee…"}</option>
+                            <option value={WORKER}>Worker (named per order)</option>
+                            {payeeData.payees.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                          </select>
                           <select value={rule.unitType} onChange={(e) => setSplitDraft((d) => d.map((r, j) => j === i ? { ...r, unitType: e.target.value as SplitRule["unitType"] } : r))} style={{ flex: 1 }}>
                             <option value="FIXED_CENTS">$</option>
                             <option value="PERCENT">%</option>
@@ -560,6 +631,10 @@ function MarketplaceManage() {
               <input type="checkbox" checked={toFulfillOnly} onChange={(e) => setToFulfillOnly(e.target.checked)} style={{ width: "auto" }} />
               Not yet fulfilled only
             </label>
+            <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem", margin: 0 }}>
+              <input type="checkbox" checked={needsWorkerOnly} onChange={(e) => setNeedsWorkerOnly(e.target.checked)} style={{ width: "auto" }} />
+              Needs a worker only ({orders.filter(needsWorker).length})
+            </label>
           </div>
           {orders.some((o) => o.allocations.length === 0) && (
             <div className="alert alert--info" style={{ marginBottom: "1rem" }}>
@@ -573,10 +648,10 @@ function MarketplaceManage() {
             <div style={{ overflowX: "auto" }}>
               <table className="ll-table">
                 <thead>
-                  <tr><th>Status</th><th>Date</th><th>Buyer</th><th>Item</th><th>Qty</th><th>Size / instructions</th><th>Ship to</th><th>Total</th><th>Sale</th><th></th></tr>
+                  <tr><th>Status</th><th>Worker</th><th>Date</th><th>Buyer</th><th>Item</th><th>Qty</th><th>Size / instructions</th><th>Ship to</th><th>Total</th><th>Sale</th><th></th></tr>
                 </thead>
                 <tbody>
-                  {orders.filter((o) => !toFulfillOnly || o.status === "PAID").map((o) => (
+                  {orders.filter((o) => (!toFulfillOnly || o.status === "PAID") && (!needsWorkerOnly || needsWorker(o))).map((o) => (
                     <tr key={o.id}>
                       <td>
                         {o.status === "PAID" || o.status === "FULFILLED" ? (
@@ -586,13 +661,37 @@ function MarketplaceManage() {
                             </span>
                             <br />
                             <button className="btn btn--ghost btn--sm" style={{ marginTop: "0.4rem", whiteSpace: "nowrap" }}
-                              onClick={() => setFulfilled(o, o.status !== "FULFILLED")}>
+                              onClick={() => {
+                                if (o.status !== "FULFILLED" && needsWorker(o)) setWorkerFor({ id: o.id, fulfil: true });
+                                else setFulfilled(o, o.status !== "FULFILLED");
+                              }}>
                               {o.status === "FULFILLED" ? "Undo" : "Mark fulfilled"}
                             </button>
                           </>
                         ) : (
                           <span className="badge badge--muted">{o.status.toLowerCase()}</span>
                         )}
+                      </td>
+                      <td>
+                        {workerFor?.id === o.id ? (
+                          <WorkerPicker quantity={o.quantity} payees={payeeData.payees}
+                            initial={o.allocations.filter((a) => a.isWorker && a.payeeId).map((a) => ({ payeeId: a.payeeId!, quantity: a.workerUnits ?? o.quantity }))}
+                            saveLabel={workerFor.fulfil ? "Save and mark fulfilled" : "Save"}
+                            onSave={(workers) => saveWorkers(o, workers, workerFor.fulfil)}
+                            onCancel={() => setWorkerFor(null)} />
+                        ) : hasWorkerShare(o) ? (
+                          <>
+                            {o.allocations.filter((a) => a.isWorker && a.payee).map((a, i) => (
+                              <div key={i}>{o.quantity > 1 ? `${a.workerUnits} × ` : ""}{a.payee!.name}</div>
+                            ))}
+                            {needsWorker(o) && <span className="badge badge--gold">Needs worker</span>}
+                            <br />
+                            <button className="btn btn--ghost btn--sm" style={{ marginTop: "0.4rem", whiteSpace: "nowrap" }}
+                              onClick={() => setWorkerFor({ id: o.id, fulfil: false })}>
+                              {needsWorker(o) ? "Set worker" : "Change"}
+                            </button>
+                          </>
+                        ) : "—"}
                       </td>
                       <td>{new Date(o.createdAt).toLocaleString()}</td>
                       <td>{o.buyerName || "—"}{o.buyerEmail && <><br /><a href={`mailto:${o.buyerEmail}`}>{o.buyerEmail}</a></>}</td>
@@ -696,27 +795,32 @@ function MarketplaceManage() {
             )}
           </div>
 
+          {coopId && (
+            <PayeesPanel key={coopId} coopId={coopId} isOwner={isOwner} payees={payeeData.payees} labels={payeeData.labels}
+              onChange={() => { refreshPayees(coopId); refreshAllocations(coopId, unpaidOnly); refreshListings(coopId); }} />
+          )}
+
           <div className="card" style={{ marginBottom: "2rem" }}>
-            <p style={{ fontWeight: 600, marginBottom: "1rem" }}>Totals by label</p>
+            <p style={{ fontWeight: 600, marginBottom: "1rem" }}>Totals by payee</p>
             {labelTotals.length === 0 ? (
               <p style={{ color: "var(--color-text-muted)" }}>Nothing here yet.</p>
             ) : (
               <div style={{ overflowX: "auto" }}>
                 <table className="ll-table" style={{ fontVariantNumeric: "tabular-nums" }}>
                   <thead>
-                    <tr><th>Label</th><th>Owed</th><th>Paid</th><th>Lifetime</th></tr>
+                    <tr><th>Payee</th><th>Owed</th><th>Paid</th><th>Lifetime</th></tr>
                   </thead>
                   <tbody>
                     {labelTotals.map((t) => (
-                      <tr key={t.label}>
-                        <td>{t.label}</td>
+                      <tr key={t.key}>
+                        <td>{t.label}{!t.matched && <> <span className="badge badge--gold">not matched</span></>}</td>
                         <td style={{ fontWeight: 700 }}>{dollars(t.owedCents)}</td>
                         <td>{dollars(t.paidCents)}</td>
                         <td>{dollars(t.lifetimeCents)}</td>
                       </tr>
                     ))}
                     <tr style={{ fontWeight: 700 }}>
-                      <td>All labels</td>
+                      <td>All payees</td>
                       <td>{dollars(labelTotals.reduce((sum, t) => sum + t.owedCents, 0))}</td>
                       <td>{dollars(labelTotals.reduce((sum, t) => sum + t.paidCents, 0))}</td>
                       <td>{dollars(labelTotals.reduce((sum, t) => sum + t.lifetimeCents, 0))}</td>
@@ -745,7 +849,7 @@ function MarketplaceManage() {
                 <table className="ll-table">
                   <thead>
                     <tr>
-                      <th>Date</th><th>Listing</th><th>Sale</th><th>Label</th><th>Recipient</th><th>Amount</th><th>Paid</th>
+                      <th>Date</th><th>Listing</th><th>Sale</th><th>Payee</th><th>Account holder</th><th>Amount</th><th>Paid</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -758,8 +862,11 @@ function MarketplaceManage() {
                             {a.order.channel === "MANUAL" ? "In person" : "Online"}
                           </span>
                         </td>
-                        <td>{a.label}</td>
-                        <td>{a.recipientUser ? (a.recipientUser.name || a.recipientUser.email) : "—"}</td>
+                        <td>
+                          {a.payee?.name ?? (a.isWorker ? <span className="badge badge--gold">Worker not named</span> : a.label)}
+                          {a.isWorker && <div style={{ fontSize: "0.75rem", color: "var(--color-text-muted)" }}>made {a.workerUnits}</div>}
+                        </td>
+                        <td>{a.payee?.holderUser ? (a.payee.holderUser.name || a.payee.holderUser.email) : "—"}</td>
                         <td style={{ fontVariantNumeric: "tabular-nums" }}>{dollars(a.amountCents)}</td>
                         <td>
                           <button className="btn btn--ghost btn--sm" onClick={() => togglePaidOut(a)}>

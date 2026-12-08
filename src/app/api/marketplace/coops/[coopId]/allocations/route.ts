@@ -25,7 +25,7 @@ export async function GET(req: Request, { params }: Params) {
       },
       include: {
         order: { select: { id: true, buyerName: true, channel: true, createdAt: true, listing: { select: { title: true } } } },
-        recipientUser: { select: { id: true, name: true, email: true } },
+        payee: { select: { name: true, holderUser: { select: { name: true, email: true } } } },
       },
       orderBy: { createdAt: "desc" },
     });

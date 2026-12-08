@@ -21,6 +21,9 @@ export async function PATCH(req: Request, { params }: Params) {
     if (!membership) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
     const { paidOut } = await req.json();
+    if (paidOut && allocation.isWorker && !allocation.payeeId) {
+      return NextResponse.json({ error: "Name the worker in the Orders tab before marking this paid" }, { status: 400 });
+    }
     const updated = await prisma.orderSplitAllocation.update({
       where: { id },
       data: { paidOut: !!paidOut, paidOutAt: paidOut ? new Date() : null },

@@ -18,8 +18,8 @@ export async function GET(_req: Request, { params }: Params) {
       where: { coopId },
       select: {
         id: true, status: true, quantity: true, amountTotalCents: true, channel: true, note: true,
-        buyerName: true, buyerEmail: true, shippingAddress: true, shippingCents: true, pickup: true, applicationFeeCents: true, createdAt: true, listing: { select: { title: true } },
-        allocations: { select: { paidOut: true } },
+        buyerName: true, buyerEmail: true, shippingAddress: true, shippingCents: true, pickup: true, applicationFeeCents: true, createdAt: true, listing: { select: { title: true, splitRules: { where: { isWorker: true }, select: { id: true } } } },
+        allocations: { select: { paidOut: true, isWorker: true, payeeId: true, workerUnits: true, payee: { select: { name: true } } } },
       },
       orderBy: [{ createdAt: "desc" }, { lineIndex: "asc" }],
       take: 200,
