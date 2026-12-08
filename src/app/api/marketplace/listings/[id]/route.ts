@@ -20,6 +20,13 @@ export async function PATCH(req: Request, { params }: Params) {
     const body = await req.json();
     const { title, description, type, priceCents, inventory, deliveryInstructions, status, images } = body;
 
+    if (title !== undefined && !String(title).trim()) {
+      return NextResponse.json({ error: "Title is required" }, { status: 400 });
+    }
+    if (priceCents !== undefined && (!Number.isInteger(priceCents) || priceCents <= 0)) {
+      return NextResponse.json({ error: "Enter a valid price" }, { status: 400 });
+    }
+
     const updated = await prisma.listing.update({
       where: { id },
       data: {

@@ -128,7 +128,7 @@ async function recordCheckout(session: CheckoutSession) {
         });
       }
 
-      items.push({ title: listing.title, quantity: line.quantity, amountTotalCents, note: line.note });
+      items.push({ title: listing.title, quantity: line.quantity, amountTotalCents, note: line.note, noSplit: listing.splitRules.length === 0 });
     }
   });
 

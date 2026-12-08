@@ -3,7 +3,7 @@ import { Resend } from "resend";
 const FROM = "resilience.foundation <hello@resilience.foundation>";
 const SITE = "https://resilience.foundation";
 
-export type OrderEmailItem = { title: string; quantity: number; amountTotalCents: number; note: string | null };
+export type OrderEmailItem = { title: string; quantity: number; amountTotalCents: number; note: string | null; noSplit?: boolean };
 
 function money(cents: number) {
   return `$${(cents / 100).toFixed(2)}`;
@@ -84,6 +84,10 @@ export async function sendNewOrderNotification(
   fulfillment: OrderEmailDelivery
 ) {
   const resend = new Resend(process.env.RESEND_API_KEY);
+  const unsplit = items.filter((i) => i.noSplit).map((i) => esc(i.title));
+  const warning = unsplit.length
+    ? `<p style="color:#9A3412;background:#FFF7ED;padding:0.75rem;border-radius:6px;margin:0 0 1rem;">No revenue split is set for: ${unsplit.join(", ")}. Nothing was added to the payout ledger for it.</p>`
+    : "";
 
   await resend.emails.send({
     from: FROM,
@@ -100,6 +104,7 @@ export async function sendNewOrderNotification(
         <div style="background:#ffffff;padding:2rem;border-radius:0 0 8px 8px;border:1px solid #e5e7eb;">
           ${itemList(items, fulfillment.shippingCents)}
           ${delivery(fulfillment)}
+          ${warning}
           <p style="color:#374151;line-height:1.6;margin:0 0 1rem;">
             Buyer: ${esc(buyer.name)} (${esc(buyer.email)})
           </p>

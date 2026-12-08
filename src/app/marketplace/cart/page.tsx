@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import QuantityInput from "@/components/QuantityInput";
 import { useCarts, setCart, type CartLine } from "@/lib/cart";
 import { MAX_LINE_QTY, MAX_NOTE_CHARS, SHIPPING_CENTS } from "@/lib/cartLimits";
 
@@ -68,8 +69,7 @@ function CoopCart({ coopSlug, lines }: { coopSlug: string; lines: CartLine[] }) 
               {listing ? `${listing.title} — ${dollars(listing.priceCents)}` : "This item is no longer available"}
             </p>
             {listing && (
-              <input type="number" min={1} max={MAX_LINE_QTY} value={line.quantity} aria-label="Quantity" style={{ width: "80px" }}
-                onChange={(e) => update(i, { quantity: Math.max(1, Math.min(MAX_LINE_QTY, Math.round(Number(e.target.value)) || 1)) })} />
+              <QuantityInput value={line.quantity} max={MAX_LINE_QTY} onChange={(quantity) => update(i, { quantity })} />
             )}
             <button className="btn btn--ghost btn--sm" onClick={() => setCart(coopSlug, lines.filter((_, j) => j !== i))}>Remove</button>
           </div>

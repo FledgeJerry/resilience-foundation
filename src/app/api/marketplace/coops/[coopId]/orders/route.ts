@@ -19,6 +19,7 @@ export async function GET(_req: Request, { params }: Params) {
       select: {
         id: true, quantity: true, amountTotalCents: true, channel: true, note: true,
         buyerName: true, buyerEmail: true, shippingAddress: true, shippingCents: true, pickup: true, applicationFeeCents: true, createdAt: true, listing: { select: { title: true } },
+        allocations: { select: { paidOut: true } },
       },
       orderBy: [{ createdAt: "desc" }, { lineIndex: "asc" }],
       take: 200,

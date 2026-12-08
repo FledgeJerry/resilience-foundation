@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import QuantityInput from "@/components/QuantityInput";
 import CartLink from "@/components/CartLink";
 import { addToCart } from "@/lib/cart";
 import { MAX_LINE_QTY, MAX_NOTE_CHARS, SHIPPING_CENTS } from "@/lib/cartLimits";
@@ -99,9 +100,7 @@ export default function ListingDetailPage() {
               {error && <div className="alert alert--error" style={{ marginBottom: "1rem" }}>{error}</div>}
               <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", marginBottom: "1.25rem" }}>
                 <label style={{ margin: 0 }}>Qty</label>
-                <input type="number" min={1} max={Math.min(listing.inventory ?? MAX_LINE_QTY, MAX_LINE_QTY)} value={quantity}
-                  onChange={(e) => setQuantity(Math.max(1, Math.min(MAX_LINE_QTY, Number(e.target.value))))}
-                  style={{ width: "80px" }} />
+                <QuantityInput value={quantity} max={Math.min(listing.inventory ?? MAX_LINE_QTY, MAX_LINE_QTY)} onChange={setQuantity} />
               </div>
               <div className="form-group">
                 <label>Size or special instructions</label>

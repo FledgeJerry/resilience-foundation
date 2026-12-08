@@ -4,6 +4,8 @@ import { Suspense, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { slugify } from "@/lib/slugify";
+import ListingEditor from "@/components/ListingEditor";
+import type { LabelTotal } from "@/lib/allocationSummary";
 
 type Coop = {
   id: string; name: string; role: string;
@@ -27,7 +29,7 @@ type Allocation = {
 
 type OrderRow = {
   id: string; quantity: number; amountTotalCents: number; channel: "STRIPE" | "MANUAL"; note: string | null;
-  buyerName: string | null; buyerEmail: string | null; shippingAddress: string | null; shippingCents: number; pickup: boolean; applicationFeeCents: number; createdAt: string; listing: { title: string };
+  buyerName: string | null; buyerEmail: string | null; shippingAddress: string | null; shippingCents: number; pickup: boolean; applicationFeeCents: number; createdAt: string; listing: { title: string }; allocations: { paidOut: boolean }[];
 };
 
 const EMPTY_FORM = {
@@ -64,11 +66,13 @@ function MarketplaceManage() {
   const [connect, setConnect] = useState<{ onboarded: boolean; accountId: string | null } | null>(null);
   const [allocations, setAllocations] = useState<Allocation[]>([]);
   const [unpaidOnly, setUnpaidOnly] = useState(true);
+  const [labelTotals, setLabelTotals] = useState<LabelTotal[]>([]);
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState("");
   const [editingSplits, setEditingSplits] = useState<string | null>(null);
+  const [editingListing, setEditingListing] = useState<string | null>(null);
   const [splitDraft, setSplitDraft] = useState<SplitDraftRow[]>([]);
   const [uploadingFor, setUploadingFor] = useState<string | null>(null);
   const [manualSaleFor, setManualSaleFor] = useState<string | null>(null);
@@ -110,6 +114,7 @@ function MarketplaceManage() {
     fetch(`/api/coops/${id}/connect/status`).then((r) => r.json()).then(setConnect);
   }
   function refreshAllocations(id: string, unpaid: boolean) {
+    fetch(`/api/marketplace/coops/${id}/allocations/summary`).then(async (r) => setLabelTotals(r.ok ? await r.json() : []));
     fetch(`/api/marketplace/coops/${id}/allocations?unpaidOnly=${unpaid}`).then((r) => r.json()).then(setAllocations);
   }
 
@@ -288,6 +293,19 @@ function MarketplaceManage() {
     }
   }
 
+  async function deleteOrder(order: OrderRow) {
+    const warnings = [`Permanently delete this order for ${order.quantity} × ${order.listing.title}? Its revenue splits are deleted too.`];
+    if (order.allocations.some((a) => a.paidOut)) warnings.push("Some of its splits are marked PAID — that payment record will be lost.");
+    if (order.channel === "STRIPE") warnings.push("This does NOT refund the buyer. Refund in Stripe first if you need to.");
+    if (!window.confirm(warnings.join("\n\n"))) return;
+    const res = await fetch(`/api/marketplace/orders/${order.id}`, { method: "DELETE" });
+    if (!res.ok) return alert((await res.json()).error || "Could not delete the order");
+    // reload, since shipping and fees can move to another line and stock changes
+    const updated = await fetch(`/api/marketplace/coops/${coopId}/orders`);
+    if (updated.ok) setOrders(await updated.json());
+    if (coopId) refreshListings(coopId);
+  }
+
   async function togglePaidOut(allocation: Allocation) {
     if (!coopId) return;
     await fetch(`/api/marketplace/allocations/${allocation.id}`, {
@@ -400,6 +418,12 @@ function MarketplaceManage() {
               );
               return (
                 <div key={listing.id} className="card">
+                  {editingListing === listing.id && coopId ? (
+                    <ListingEditor listing={listing} coopId={coopId}
+                      onCancel={() => setEditingListing(null)}
+                      onDone={() => { setEditingListing(null); refreshListings(coopId); }} />
+                  ) : (
+                  <>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem" }}>
                     <div>
                       <p style={{ fontWeight: 600, margin: "0 0 0.25rem" }}>{listing.title}</p>
@@ -418,6 +442,7 @@ function MarketplaceManage() {
                       {listing.status === "ACTIVE" && (
                         <button className="btn btn--ghost btn--sm" onClick={() => handleStatusChange(listing, "ARCHIVED")}>Archive</button>
                       )}
+                      <button className="btn btn--ghost btn--sm" onClick={() => setEditingListing(listing.id)}>Edit</button>
                       <button className="btn btn--ghost btn--sm" onClick={() => handleDeleteListing(listing)}>Delete</button>
                     </div>
                   </div>
@@ -446,7 +471,7 @@ function MarketplaceManage() {
                       </p>
                       {manualError && <div className="alert alert--error" style={{ marginBottom: "0.5rem" }}>{manualError}</div>}
                       <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-                        <input type="number" min={1} value={manualQty} onChange={(e) => setManualQty(e.target.value)} style={{ width: "80px" }} placeholder="Qty" />
+                        <input type="text" inputMode="numeric" pattern="[0-9]*" aria-label="Quantity" value={manualQty} onFocus={(e) => e.target.select()} onChange={(e) => setManualQty(e.target.value.replace(/\D/g, ""))} style={{ width: "80px" }} placeholder="Qty" />
                         <input type="text" value={manualBuyer} onChange={(e) => setManualBuyer(e.target.value)} style={{ flex: 1, minWidth: "140px" }} placeholder="Buyer name (optional)" />
                         <input type="text" value={manualNote} onChange={(e) => setManualNote(e.target.value)} style={{ flex: 1, minWidth: "140px" }} placeholder="Size / notes (optional)" />
                         <button className="btn btn--secondary btn--sm" disabled={manualSaving} onClick={() => submitManualSale(listing)}>
@@ -496,13 +521,15 @@ function MarketplaceManage() {
                     </div>
                   ) : (
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <p style={{ fontSize: "0.8rem", color: "var(--color-text-muted)", margin: 0 }}>
+                      <p style={{ fontSize: "0.8rem", color: listing.splitRules.length > 0 ? "var(--color-text-muted)" : "var(--color-dome-gold)", margin: 0 }}>
                         {listing.splitRules.length > 0
                           ? `Split into ${listing.splitRules.length} categories (${dollars(splitTotalCents)} of ${dollars(listing.priceCents)})`
-                          : "No revenue split set — full amount stays with the co-op's general fund."}
+                          : "⚠ No revenue split set — sales won't be added to the payout ledger."}
                       </p>
                       <button className="btn btn--ghost btn--sm" onClick={() => openSplitEditor(listing)}>Edit split</button>
                     </div>
+                  )}
+                  </>
                   )}
                 </div>
               );
@@ -514,20 +541,29 @@ function MarketplaceManage() {
       {tab === "orders" && (
         <div className="card">
           <p style={{ fontWeight: 600, marginBottom: "1rem" }}>Recent orders</p>
+          {orders.some((o) => o.allocations.length === 0) && (
+            <div className="alert alert--info" style={{ marginBottom: "1rem" }}>
+              ⚠ {orders.filter((o) => o.allocations.length === 0).length} order(s) below have no revenue split, so nothing from them is in the payout ledger.
+              Set a split on the item in the Listings tab to cover future sales.
+            </div>
+          )}
           {orders.length === 0 ? (
             <p style={{ color: "var(--color-text-muted)" }}>Nothing here yet.</p>
           ) : (
             <div style={{ overflowX: "auto" }}>
               <table className="ll-table">
                 <thead>
-                  <tr><th>Date</th><th>Buyer</th><th>Item</th><th>Qty</th><th>Size / instructions</th><th>Ship to</th><th>Total</th><th>Sale</th></tr>
+                  <tr><th>Date</th><th>Buyer</th><th>Item</th><th>Qty</th><th>Size / instructions</th><th>Ship to</th><th>Total</th><th>Sale</th><th></th></tr>
                 </thead>
                 <tbody>
                   {orders.map((o) => (
                     <tr key={o.id}>
                       <td>{new Date(o.createdAt).toLocaleString()}</td>
                       <td>{o.buyerName || "—"}{o.buyerEmail && <><br /><a href={`mailto:${o.buyerEmail}`}>{o.buyerEmail}</a></>}</td>
-                      <td>{o.listing.title}</td>
+                      <td>
+                        {o.listing.title}
+                        {o.allocations.length === 0 && <><br /><span className="badge badge--gold">⚠ No split</span></>}
+                      </td>
                       <td>{o.quantity}</td>
                       <td>{o.note || "—"}</td>
                       <td style={{ whiteSpace: "pre-line" }}>{o.pickup ? "Local pickup" : o.shippingAddress || "—"}</td>
@@ -536,6 +572,7 @@ function MarketplaceManage() {
                         {o.applicationFeeCents > 0 && <><br />− {dollars(o.applicationFeeCents)} card fee</>}
                       </td>
                       <td>{o.channel === "MANUAL" ? "In person" : "Online"}</td>
+                      <td>{isOwner && <button className="btn btn--ghost btn--sm" onClick={() => deleteOrder(o)}>Delete</button>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -620,6 +657,37 @@ function MarketplaceManage() {
                   <p style={{ color: "var(--color-text-muted)", fontSize: "0.85rem" }}>Ask the co-op owner to set this up.</p>
                 )}
               </>
+            )}
+          </div>
+
+          <div className="card" style={{ marginBottom: "2rem" }}>
+            <p style={{ fontWeight: 600, marginBottom: "1rem" }}>Totals by label</p>
+            {labelTotals.length === 0 ? (
+              <p style={{ color: "var(--color-text-muted)" }}>Nothing here yet.</p>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table className="ll-table" style={{ fontVariantNumeric: "tabular-nums" }}>
+                  <thead>
+                    <tr><th>Label</th><th>Owed</th><th>Paid</th><th>Lifetime</th></tr>
+                  </thead>
+                  <tbody>
+                    {labelTotals.map((t) => (
+                      <tr key={t.label}>
+                        <td>{t.label}</td>
+                        <td style={{ fontWeight: 700 }}>{dollars(t.owedCents)}</td>
+                        <td>{dollars(t.paidCents)}</td>
+                        <td>{dollars(t.lifetimeCents)}</td>
+                      </tr>
+                    ))}
+                    <tr style={{ fontWeight: 700 }}>
+                      <td>All labels</td>
+                      <td>{dollars(labelTotals.reduce((sum, t) => sum + t.owedCents, 0))}</td>
+                      <td>{dollars(labelTotals.reduce((sum, t) => sum + t.paidCents, 0))}</td>
+                      <td>{dollars(labelTotals.reduce((sum, t) => sum + t.lifetimeCents, 0))}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
 
