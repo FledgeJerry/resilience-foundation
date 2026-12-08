@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/prisma";
-import { calculateApplicationFeeCents } from "@/lib/marketplaceFee";
 import { computeSplitAllocations } from "@/lib/marketplaceSplits";
 import { sendOrderConfirmation, sendNewOrderNotification, type OrderEmailItem } from "@/lib/email";
 
@@ -84,6 +83,7 @@ async function recordCheckout(session: CheckoutSession) {
   const shippingAddress = shippingAddressOf(session);
   const shippingCents = Number(session.metadata?.ship ?? 0);
   const pickup = session.metadata?.pickup === "1";
+  const feeCents = Number(session.metadata?.fee ?? 0); // what was actually withheld
   const items: OrderEmailItem[] = [];
 
   // All lines or none, so a Stripe retry never finds half an order.
@@ -102,7 +102,7 @@ async function recordCheckout(session: CheckoutSession) {
           quantity: line.quantity,
           unitPriceCents,
           amountTotalCents,
-          applicationFeeCents: calculateApplicationFeeCents(amountTotalCents),
+          applicationFeeCents: items.length === 0 ? feeCents : 0,
           buyerName,
           buyerEmail,
           shippingAddress,

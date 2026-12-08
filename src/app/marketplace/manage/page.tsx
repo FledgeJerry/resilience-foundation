@@ -27,7 +27,7 @@ type Allocation = {
 
 type OrderRow = {
   id: string; quantity: number; amountTotalCents: number; channel: "STRIPE" | "MANUAL"; note: string | null;
-  buyerName: string | null; buyerEmail: string | null; shippingAddress: string | null; shippingCents: number; pickup: boolean; createdAt: string; listing: { title: string };
+  buyerName: string | null; buyerEmail: string | null; shippingAddress: string | null; shippingCents: number; pickup: boolean; applicationFeeCents: number; createdAt: string; listing: { title: string };
 };
 
 const EMPTY_FORM = {
@@ -503,6 +503,7 @@ function MarketplaceManage() {
                       <td style={{ whiteSpace: "pre-line" }}>{o.pickup ? "Local pickup" : o.shippingAddress || "—"}</td>
                       <td style={{ fontVariantNumeric: "tabular-nums" }}>{dollars(o.amountTotalCents)}
                         {o.shippingCents > 0 && <><br />+ {dollars(o.shippingCents)} shipping</>}
+                        {o.applicationFeeCents > 0 && <><br />− {dollars(o.applicationFeeCents)} card fee</>}
                       </td>
                       <td>{o.channel === "MANUAL" ? "In person" : "Online"}</td>
                     </tr>
@@ -546,6 +547,11 @@ function MarketplaceManage() {
         <div>
           <div className="card" style={{ marginBottom: "2rem" }}>
             <p style={{ fontWeight: 600, marginBottom: "0.5rem" }}>Stripe payouts</p>
+            <p style={{ fontSize: "0.85rem", color: "var(--color-text-secondary)", marginBottom: "1rem" }}>
+              Card processing is taken out of each online sale: 2.9% + 30¢ per checkout, including shipping.
+              On a $30 order your co-op receives $28.83. In-person sales have no fee. Revenue splits are
+              figured on item prices, before this fee.
+            </p>
             {connect?.onboarded ? (
               <p style={{ color: "var(--color-teal-accent)" }}>✓ Connected — this co-op can receive payment directly from sales.</p>
             ) : (

@@ -1,8 +1,10 @@
-// Platform cut on marketplace sales. Starts at 0 — change FEE_RATE whenever a
-// real platform fee is decided; both checkout and the webhook call this same
-// function so the charged amount and the recorded amount never disagree.
-const FEE_RATE = 0; // e.g. 0.05 for a 5% platform fee
+// The co-op covers card processing. Stripe's US online rate is 2.9% + 30¢ per
+// payment; it comes out of the co-op's transfer as the application fee, and the
+// platform pays Stripe from it. Calculated once per checkout, on everything the
+// buyer pays (items + shipping). No platform cut on top.
+const CARD_RATE = 0.029;
+const CARD_FIXED_CENTS = 30;
 
-export function calculateApplicationFeeCents(amountTotalCents: number): number {
-  return Math.round(amountTotalCents * FEE_RATE);
+export function calculateApplicationFeeCents(chargedCents: number): number {
+  return Math.min(chargedCents, Math.round(chargedCents * CARD_RATE) + CARD_FIXED_CENTS);
 }

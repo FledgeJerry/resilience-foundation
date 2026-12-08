@@ -41,12 +41,6 @@ export async function POST(req: NextRequest) {
       if (listing.inventory != null && listing.inventory < wanted) return bad(`Not enough "${listing.title}" in stock`);
     }
 
-    // Fee is rounded per line, matching how the webhook records it.
-    const applicationFeeCents = lines.reduce(
-      (sum, l) => sum + calculateApplicationFeeCents(byId.get(l.listingId)!.priceCents * l.quantity),
-      0
-    );
-
     // The webhook rebuilds the order from this, at the prices actually charged.
     const metadata: Record<string, string> = {};
     lines.forEach((l, i) => {
@@ -61,6 +55,10 @@ export async function POST(req: NextRequest) {
     const ships = hasPhysical && pickup !== true;
     if (ships) metadata.ship = String(SHIPPING_CENTS);
     if (hasPhysical && !ships) metadata.pickup = "1";
+
+    const itemsCents = lines.reduce((sum, l) => sum + byId.get(l.listingId)!.priceCents * l.quantity, 0);
+    const applicationFeeCents = calculateApplicationFeeCents(itemsCents + (ships ? SHIPPING_CENTS : 0));
+    metadata.fee = String(applicationFeeCents);
 
     const origin = req.headers.get("origin") || process.env.NEXTAUTH_URL || "https://resilience.foundation";
     const session = await stripe.checkout.sessions.create({
@@ -84,7 +82,7 @@ export async function POST(req: NextRequest) {
         description,
         metadata: { coop: coop.name },
         transfer_data: { destination: coop.stripeConnectAccountId },
-        ...(applicationFeeCents > 0 ? { application_fee_amount: applicationFeeCents } : {}),
+        application_fee_amount: applicationFeeCents,
       },
       billing_address_collection: "auto",
       ...(ships

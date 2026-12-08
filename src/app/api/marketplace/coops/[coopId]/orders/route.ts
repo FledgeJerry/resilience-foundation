@@ -18,7 +18,7 @@ export async function GET(_req: Request, { params }: Params) {
       where: { coopId },
       select: {
         id: true, quantity: true, amountTotalCents: true, channel: true, note: true,
-        buyerName: true, buyerEmail: true, shippingAddress: true, shippingCents: true, pickup: true, createdAt: true, listing: { select: { title: true } },
+        buyerName: true, buyerEmail: true, shippingAddress: true, shippingCents: true, pickup: true, applicationFeeCents: true, createdAt: true, listing: { select: { title: true } },
       },
       orderBy: [{ createdAt: "desc" }, { lineIndex: "asc" }],
       take: 200,
