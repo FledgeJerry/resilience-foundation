@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 
-export const payeeInclude = { holderUser: { select: { id: true, name: true, email: true } } } as const;
+export const payeeInclude = { holderUser: { select: { id: true, name: true, email: true, stripePayoutsReady: true } } } as const;
 
 // Returns an error message, or null if the name and holder are usable.
 export async function checkPayee(coopId: string, name: string, holderUserId: string | null, ignoreId?: string) {

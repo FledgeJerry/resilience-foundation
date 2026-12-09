@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { slugify } from "@/lib/slugify";
 import ListingEditor from "@/components/ListingEditor";
 import WorkerPicker from "@/components/WorkerPicker";
+import MyPayoutAccount from "@/components/MyPayoutAccount";
 import PayeesPanel, { type Payee, type PayeeLabel } from "@/components/PayeesPanel";
 import type { LabelTotal } from "@/lib/allocationSummary";
 
@@ -73,7 +74,7 @@ function MarketplaceManage() {
   const [coops, setCoops] = useState<Coop[]>([]);
   const [coopId, setCoopId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"listings" | "orders" | "storefront" | "payouts">("listings");
+  const [tab, setTab] = useState<"listings" | "orders" | "storefront" | "payouts">(searchParams.get("tab") === "payouts" ? "payouts" : "listings");
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [toFulfillOnly, setToFulfillOnly] = useState(false);
 
@@ -81,6 +82,7 @@ function MarketplaceManage() {
   const [connect, setConnect] = useState<{ onboarded: boolean; accountId: string | null } | null>(null);
   const [allocations, setAllocations] = useState<Allocation[]>([]);
   const [unpaidOnly, setUnpaidOnly] = useState(true);
+  const [payingKey, setPayingKey] = useState<string | null>(null);
   const [labelTotals, setLabelTotals] = useState<LabelTotal[]>([]);
   const [payeeData, setPayeeData] = useState<{ payees: Payee[]; labels: PayeeLabel[] }>({ payees: [], labels: [] });
   const [splitError, setSplitError] = useState("");
@@ -285,6 +287,14 @@ function MarketplaceManage() {
     else alert(data.error || "Could not start onboarding");
   }
 
+  async function handleConnectReplace() {
+    if (!coopId) return;
+    if (!window.confirm("Disconnect this co-op's Stripe account? Online checkout stops until you connect a new one. Nothing is deleted at Stripe.")) return;
+    const res = await fetch(`/api/coops/${coopId}/connect/replace`, { method: "POST" });
+    if (!res.ok) return alert((await res.json()).error || "Could not disconnect");
+    refreshConnect(coopId);
+  }
+
   async function saveStorefront() {
     if (!coopId) return;
     const res = await fetch("/api/coops", {
@@ -370,6 +380,21 @@ function MarketplaceManage() {
     const updated = await fetch(`/api/marketplace/coops/${coopId}/orders`);
     if (updated.ok) setOrders(await updated.json());
     if (coopId) refreshListings(coopId);
+  }
+
+  async function payPayee(t: LabelTotal, name: string) {
+    if (!coopId) return;
+    if (!window.confirm(`Send ${dollars(t.owedCents)} to ${name} through Stripe now? This moves real money from the platform balance and can't be undone here.`)) return;
+    setPayingKey(t.key);
+    try {
+      const res = await fetch(`/api/marketplace/coops/${coopId}/payees/${t.key}/pay`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) alert(data.error || "Payment failed");
+      else alert(`Sent ${dollars(data.amountCents)}. Stripe transfer ${data.transferId}`);
+    } finally {
+      setPayingKey(null);
+      refreshAllocations(coopId, unpaidOnly);
+    }
   }
 
   async function togglePaidOut(allocation: Allocation) {
@@ -780,7 +805,10 @@ function MarketplaceManage() {
               figured on item prices, before this fee.
             </p>
             {connect?.onboarded ? (
-              <p style={{ color: "var(--color-teal-accent)" }}>✓ Connected — this co-op can receive payment directly from sales.</p>
+              <>
+                <p style={{ color: "var(--color-teal-accent)", marginBottom: isOwner ? "0.75rem" : 0 }}>✓ Connected — this co-op can receive payment directly from sales.</p>
+                {isOwner && <button className="btn btn--ghost btn--sm" onClick={handleConnectReplace}>Use a different Stripe account…</button>}
+              </>
             ) : (
               <>
                 <p style={{ color: "var(--color-text-secondary)", marginBottom: "1rem" }}>
@@ -795,6 +823,8 @@ function MarketplaceManage() {
             )}
           </div>
 
+          <MyPayoutAccount onChange={() => coopId && refreshPayees(coopId)} />
+
           {coopId && (
             <PayeesPanel key={coopId} coopId={coopId} isOwner={isOwner} payees={payeeData.payees} labels={payeeData.labels}
               onChange={() => { refreshPayees(coopId); refreshAllocations(coopId, unpaidOnly); refreshListings(coopId); }} />
@@ -808,7 +838,7 @@ function MarketplaceManage() {
               <div style={{ overflowX: "auto" }}>
                 <table className="ll-table" style={{ fontVariantNumeric: "tabular-nums" }}>
                   <thead>
-                    <tr><th>Payee</th><th>Owed</th><th>Paid</th><th>Lifetime</th></tr>
+                    <tr><th>Payee</th><th>Owed</th><th>Paid</th><th>Lifetime</th><th></th></tr>
                   </thead>
                   <tbody>
                     {labelTotals.map((t) => (
@@ -817,6 +847,15 @@ function MarketplaceManage() {
                         <td style={{ fontWeight: 700 }}>{dollars(t.owedCents)}</td>
                         <td>{dollars(t.paidCents)}</td>
                         <td>{dollars(t.lifetimeCents)}</td>
+                        <td>
+                          {(() => {
+                            const payee = payeeData.payees.find((p) => p.id === t.key);
+                            if (!payee || t.owedCents <= 0 || !isOwner) return null;
+                            if (!payee.holderUser) return <span style={{ fontSize: "0.8rem", color: "var(--color-text-muted)" }}>no account holder</span>;
+                            if (!payee.holderUser.stripePayoutsReady) return <span style={{ fontSize: "0.8rem", color: "var(--color-text-muted)" }}>{payee.holderUser.name || payee.holderUser.email} needs Stripe set up</span>;
+                            return <button className="btn btn--secondary btn--sm" disabled={payingKey !== null} onClick={() => payPayee(t, payee.name)}>{payingKey === t.key ? "Paying…" : `Pay ${dollars(t.owedCents)}`}</button>;
+                          })()}
+                        </td>
                       </tr>
                     ))}
                     <tr style={{ fontWeight: 700 }}>
@@ -824,6 +863,7 @@ function MarketplaceManage() {
                       <td>{dollars(labelTotals.reduce((sum, t) => sum + t.owedCents, 0))}</td>
                       <td>{dollars(labelTotals.reduce((sum, t) => sum + t.paidCents, 0))}</td>
                       <td>{dollars(labelTotals.reduce((sum, t) => sum + t.lifetimeCents, 0))}</td>
+                      <td></td>
                     </tr>
                   </tbody>
                 </table>

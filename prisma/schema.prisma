@@ -60,6 +60,10 @@ model User {
   splitRuleCredits    SplitRule[]
   orderAllocations    OrderSplitAllocation[]
   heldPayees Payee[]
+
+  // Personal Stripe Express account, used to receive a payee's share of sales
+  stripeAccountId    String?  @unique
+  stripePayoutsReady Boolean  @default(false)
 }
 
 model Coop {
@@ -760,6 +764,8 @@ model OrderSplitAllocation {
   workerUnits     Int?
   paidOut         Boolean   @default(false)
   paidOutAt       DateTime?
+  // set when the site paid this row through Stripe (otherwise it was marked paid by hand)
+  stripeTransferId String?
   createdAt       DateTime  @default(now())
 
   order         Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-export type Payee = { id: string; name: string; holderUserId: string | null; holderUser: { name: string | null; email: string } | null };
+export type Payee = { id: string; name: string; holderUserId: string | null; holderUser: { name: string | null; email: string; stripePayoutsReady: boolean } | null };
 export type PayeeLabel = { label: string; payeeId: string | null; isWorker: boolean; rules: number; entries: number };
 type Member = { user: { id: string; name: string | null; email: string } };
 
@@ -123,7 +123,9 @@ export default function PayeesPanel({ coopId, isOwner, payees, labels, onChange 
           <span style={{ flex: 1 }}>
             <strong>{p.name}</strong>
             <span style={{ color: "var(--color-text-muted)", fontSize: "0.85rem" }}>
-              {p.holderUser ? ` — held by ${p.holderUser.name || p.holderUser.email}` : " — no account holder yet"}
+              {p.holderUser
+                ? ` — held by ${p.holderUser.name || p.holderUser.email} (${p.holderUser.stripePayoutsReady ? "payouts ready" : "Stripe not set up yet"})`
+                : " — no account holder yet"}
             </span>
           </span>
           {isOwner && (

@@ -26,6 +26,13 @@ export async function POST(req: NextRequest) {
         await prisma.coop.update({ where: { id: coop.id }, data: { stripeConnectOnboarded: onboarded } });
       }
     }
+    const member = await prisma.user.findUnique({ where: { stripeAccountId: account.id } });
+    if (member) {
+      const ready = !!account.payouts_enabled && account.capabilities?.transfers === "active";
+      if (ready !== member.stripePayoutsReady) {
+        await prisma.user.update({ where: { id: member.id }, data: { stripePayoutsReady: ready } });
+      }
+    }
     return NextResponse.json({ ok: true });
   }
 
