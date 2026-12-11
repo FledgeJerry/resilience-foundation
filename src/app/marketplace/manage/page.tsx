@@ -82,6 +82,7 @@ function MarketplaceManage() {
   const [connect, setConnect] = useState<{ onboarded: boolean; accountId: string | null } | null>(null);
   const [allocations, setAllocations] = useState<Allocation[]>([]);
   const [unpaidOnly, setUnpaidOnly] = useState(true);
+  const [payResult, setPayResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [payingKey, setPayingKey] = useState<string | null>(null);
   const [labelTotals, setLabelTotals] = useState<LabelTotal[]>([]);
   const [payeeData, setPayeeData] = useState<{ payees: Payee[]; labels: PayeeLabel[] }>({ payees: [], labels: [] });
@@ -386,11 +387,14 @@ function MarketplaceManage() {
     if (!coopId) return;
     if (!window.confirm(`Send ${dollars(t.owedCents)} to ${name} through Stripe now? This moves real money from the platform balance and can't be undone here.`)) return;
     setPayingKey(t.key);
+    setPayResult(null);
     try {
       const res = await fetch(`/api/marketplace/coops/${coopId}/payees/${t.key}/pay`, { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) alert(data.error || "Payment failed");
-      else alert(`Sent ${dollars(data.amountCents)}. Stripe transfer ${data.transferId}`);
+      const data = await res.json().catch(() => null);
+      if (res.ok && data) setPayResult({ ok: true, text: `Sent ${dollars(data.amountCents)} to ${name}. Stripe transfer ${data.transferId}` });
+      else setPayResult({ ok: false, text: data?.error || `Payment failed (server said ${res.status}). Nothing was confirmed; check Transfers in Stripe.` });
+    } catch {
+      setPayResult({ ok: false, text: "Could not reach the server. Check Transfers in Stripe before trying again." });
     } finally {
       setPayingKey(null);
       refreshAllocations(coopId, unpaidOnly);
@@ -832,6 +836,7 @@ function MarketplaceManage() {
 
           <div className="card" style={{ marginBottom: "2rem" }}>
             <p style={{ fontWeight: 600, marginBottom: "1rem" }}>Totals by payee</p>
+            {payResult && <div className={`alert ${payResult.ok ? "alert--info" : "alert--error"}`} style={{ marginBottom: "1rem" }}>{payResult.text}</div>}
             {labelTotals.length === 0 ? (
               <p style={{ color: "var(--color-text-muted)" }}>Nothing here yet.</p>
             ) : (

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { createHash } from "crypto";
+import { randomUUID } from "crypto";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import Stripe from "stripe";
 import { stripe } from "@/lib/stripe";
 import { requireCoopOwner } from "@/lib/coopAuth";
 
@@ -60,13 +61,21 @@ export async function POST(_req: Request, { params }: Params) {
           transfer_group: `payee_${payee.id}`,
           metadata: { payeeId: payee.id, payee: payee.name, coopId, rows: String(ids.length) },
         },
-        { idempotencyKey: `pay-${createHash("sha256").update(ids.join(",")).digest("hex").slice(0, 40)}` },
+        // A fresh key per attempt: Stripe replays a failed attempt's error for 24 hours
+        // under the same key, which would block a retry after a top-up. Double payment
+        // is prevented by the row claim above instead.
+        { idempotencyKey: `pay-${randomUUID()}` },
       );
       transferId = transfer.id;
     } catch (err) {
-      await prisma.orderSplitAllocation.updateMany({ where: { id: { in: ids } }, data: { paidOut: false, paidOutAt: null } });
       console.error("Payee transfer failed:", err);
       const message = err instanceof Error ? err.message : "Stripe refused the transfer";
+      // If we never heard back, the transfer may have gone through. Leave the rows marked
+      // paid rather than risk paying twice; the owner checks Stripe and fixes by hand.
+      if (err instanceof Stripe.errors.StripeConnectionError) {
+        return NextResponse.json({ error: `No answer from Stripe, so these rows were left marked paid. Check Transfers in the Stripe dashboard before trying again. (${message})` }, { status: 502 });
+      }
+      await prisma.orderSplitAllocation.updateMany({ where: { id: { in: ids } }, data: { paidOut: false, paidOutAt: null } });
       return NextResponse.json({ error: `Stripe: ${message}` }, { status: 502 });
     }
 
