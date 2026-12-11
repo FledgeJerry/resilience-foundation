@@ -6,6 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { slugify } from "@/lib/slugify";
 import ListingEditor from "@/components/ListingEditor";
 import WorkerPicker from "@/components/WorkerPicker";
+import ShippingLabel, { type LabelFields } from "@/components/ShippingLabel";
+import ShipFromCard from "@/components/ShipFromCard";
 import MyPayoutAccount from "@/components/MyPayoutAccount";
 import PayeesPanel, { type Payee, type PayeeLabel } from "@/components/PayeesPanel";
 import type { LabelTotal } from "@/lib/allocationSummary";
@@ -14,6 +16,8 @@ type Coop = {
   id: string; name: string; role: string;
   contactEmail?: string | null;
   slug?: string | null; tagline?: string | null; logoUrl?: string | null;
+  shipFromName?: string | null; shipFromStreet?: string | null; shipFromCity?: string | null;
+  shipFromState?: string | null; shipFromZip?: string | null; shipFromPhone?: string | null;
 };
 type SplitRule = { id?: string; label: string; payeeId?: string | null; isWorker?: boolean; unitType: "PERCENT" | "FIXED_CENTS"; value: number };
 // input holds the raw text as typed, kept separate from value (cents/basis-points) so
@@ -22,7 +26,7 @@ type SplitDraftRow = SplitRule & { input: string };
 type Listing = {
   id: string; title: string; description: string | null; type: "PHYSICAL" | "DIGITAL" | "SERVICE";
   priceCents: number; images: string[]; status: "DRAFT" | "ACTIVE" | "ARCHIVED";
-  inventory: number | null; deliveryInstructions: string | null; splitRules: SplitRule[];
+  inventory: number | null; deliveryInstructions: string | null; weightOz: number | null; splitRules: SplitRule[];
 };
 type Allocation = {
   id: string; label: string; amountCents: number; paidOut: boolean; isWorker: boolean; workerUnits: number | null;
@@ -30,7 +34,7 @@ type Allocation = {
   payee: { name: string; holderUser: { name: string | null; email: string } | null } | null;
 };
 
-type OrderRow = {
+type OrderRow = LabelFields & {
   id: string; status: "PENDING" | "PAID" | "FULFILLED" | "REFUNDED" | "CANCELLED"; quantity: number; amountTotalCents: number; channel: "STRIPE" | "MANUAL"; note: string | null;
   buyerName: string | null; buyerEmail: string | null; shippingAddress: string | null; shippingCents: number; pickup: boolean; applicationFeeCents: number; createdAt: string; listing: { title: string; splitRules: { id: string }[] };
   allocations: { paidOut: boolean; isWorker: boolean; payeeId: string | null; workerUnits: number | null; payee: { name: string } | null }[];
@@ -49,7 +53,7 @@ function needsWorker(o: OrderRow) {
 
 const EMPTY_FORM = {
   title: "", description: "", type: "PHYSICAL" as Listing["type"],
-  price: "", inventory: "", deliveryInstructions: "",
+  price: "", inventory: "", deliveryInstructions: "", weightOz: "",
 };
 
 function dollars(cents: number) {
@@ -186,6 +190,7 @@ function MarketplaceManage() {
         priceCents,
         inventory: form.type === "PHYSICAL" && form.inventory !== "" ? Number(form.inventory) : null,
         deliveryInstructions: form.deliveryInstructions,
+        weightOz: form.type === "PHYSICAL" && form.weightOz !== "" ? Number(form.weightOz) : null,
       }),
     });
     const data = await res.json();
@@ -348,6 +353,7 @@ function MarketplaceManage() {
     const data = await res.json();
     if (!res.ok) return alert(data.error || "Could not update the order");
     setOrders((list) => list.map((o) => (o.id === order.id ? { ...o, status: data.status } : o)));
+    if (fulfilled && data.trackingEmailed) await reloadOrders();
   }
 
   async function reloadOrders() {
@@ -492,6 +498,12 @@ function MarketplaceManage() {
               <div className="form-group">
                 <label>Inventory (leave blank if untracked)</label>
                 <input type="number" min="0" value={form.inventory} onChange={(e) => setForm({ ...form, inventory: e.target.value })} />
+              </div>
+            )}
+            {form.type === "PHYSICAL" && (
+              <div className="form-group">
+                <label>Weight in ounces (for shipping labels)</label>
+                <input type="number" min="0" step="0.1" value={form.weightOz} onChange={(e) => setForm({ ...form, weightOz: e.target.value })} placeholder="e.g. 4" />
               </div>
             )}
             {form.type !== "PHYSICAL" && (
@@ -730,7 +742,12 @@ function MarketplaceManage() {
                       </td>
                       <td>{o.quantity}</td>
                       <td>{o.note || "—"}</td>
-                      <td style={{ whiteSpace: "pre-line" }}>{o.pickup ? "Local pickup" : o.shippingAddress || "—"}</td>
+                      <td style={{ whiteSpace: "pre-line" }}>
+                        {o.pickup ? "Local pickup" : o.shippingAddress || "—"}
+                        {o.channel === "STRIPE" && !o.pickup && o.shippingAddress && (o.status === "PAID" || o.status === "FULFILLED") && (
+                          <ShippingLabel orderId={o.id} label={o} onChange={reloadOrders} />
+                        )}
+                      </td>
                       <td style={{ fontVariantNumeric: "tabular-nums" }}>{dollars(o.amountTotalCents)}
                         {o.shippingCents > 0 && <><br />+ {dollars(o.shippingCents)} shipping</>}
                         {o.applicationFeeCents > 0 && <><br />− {dollars(o.applicationFeeCents)} card fee</>}
@@ -797,6 +814,11 @@ function MarketplaceManage() {
             </button>
           )}
         </div>
+      )}
+
+      {tab === "storefront" && activeCoop && coopId && (
+        <ShipFromCard key={coopId} coopId={coopId} coopName={activeCoop.name} value={activeCoop} isOwner={isOwner}
+          onSaved={(v) => setCoops((cs) => cs.map((c) => (c.id === coopId ? { ...c, ...v } : c)))} />
       )}
 
       {tab === "payouts" && (

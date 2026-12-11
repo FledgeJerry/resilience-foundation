@@ -91,6 +91,14 @@ model Coop {
   stripeConnectAccountId    String?  @unique
   stripeConnectOnboarded    Boolean  @default(false)
 
+  // Return address printed on shipping labels (separate from the public address above)
+  shipFromName   String?
+  shipFromStreet String?
+  shipFromCity   String?
+  shipFromState  String?
+  shipFromZip    String?
+  shipFromPhone  String?
+
   members         CoopMember[]
   handbookEntries HandbookEntry[]
   listings        Listing[]
@@ -673,6 +681,8 @@ model Listing {
   // null = untracked/always available (typical for DIGITAL/SERVICE); set for PHYSICAL to enable sold-out behavior
   inventory             Int?
   deliveryInstructions  String?
+  // ounces, used to buy shipping labels; physical goods only
+  weightOz    Float?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
@@ -742,6 +752,18 @@ model Order {
   lineIndex           Int         @default(0)
   // buyer's size / special instructions
   note                String?
+
+  // shipping label (one per checkout; every line of a cart carries the same values)
+  easypostShipmentId  String?
+  shipCarrier         String?
+  shipService         String?
+  trackingNumber      String?
+  trackingUrl         String?
+  labelUrl            String?
+  labelCostCents      Int?
+  labelBoughtAt       DateTime?
+  trackingEmailedAt   DateTime?
+
   status              OrderStatus @default(PENDING)
   createdAt           DateTime    @default(now())
   updatedAt           DateTime    @updatedAt

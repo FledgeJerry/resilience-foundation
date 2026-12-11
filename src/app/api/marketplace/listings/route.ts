@@ -34,7 +34,7 @@ export async function POST(req: Request) {
     const session = await auth();
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    const { coopId, title, description, type, priceCents, inventory, deliveryInstructions } = await req.json();
+    const { coopId, title, description, type, priceCents, inventory, deliveryInstructions, weightOz } = await req.json();
     if (!coopId) return NextResponse.json({ error: "coopId required" }, { status: 400 });
     if (!title?.trim()) return NextResponse.json({ error: "title required" }, { status: 400 });
     if (!Number.isInteger(priceCents) || priceCents <= 0) {
@@ -62,6 +62,7 @@ export async function POST(req: Request) {
         priceCents,
         inventory: inventory != null && Number.isInteger(inventory) ? inventory : null,
         deliveryInstructions: deliveryInstructions?.trim() || null,
+        weightOz: typeof weightOz === "number" && weightOz > 0 ? weightOz : null,
       },
     });
 

@@ -5,7 +5,7 @@ import { useState } from "react";
 type ListingType = "PHYSICAL" | "DIGITAL" | "SERVICE";
 export type EditableListing = {
   id: string; title: string; description: string | null; type: ListingType;
-  priceCents: number; images: string[]; inventory: number | null; deliveryInstructions: string | null;
+  priceCents: number; images: string[]; inventory: number | null; deliveryInstructions: string | null; weightOz: number | null;
 };
 
 // Edits an existing listing. Nothing changes until Save, photos included. The
@@ -18,6 +18,7 @@ export default function ListingEditor({ listing, coopId, onDone, onCancel }: {
   const [type, setType] = useState(listing.type);
   const [price, setPrice] = useState((listing.priceCents / 100).toFixed(2));
   const [inventory, setInventory] = useState(listing.inventory?.toString() ?? "");
+  const [weight, setWeight] = useState(listing.weightOz?.toString() ?? "");
   const [delivery, setDelivery] = useState(listing.deliveryInstructions ?? "");
   const [images, setImages] = useState(listing.images);
   const [busy, setBusy] = useState(false);
@@ -57,6 +58,7 @@ export default function ListingEditor({ listing, coopId, onDone, onCancel }: {
           title, description, type, priceCents, images,
           inventory: type === "PHYSICAL" && inventory !== "" ? Number(inventory) : null,
           deliveryInstructions: delivery,
+          weightOz: type === "PHYSICAL" && weight !== "" ? Number(weight) : null,
         }),
       });
       if (!res.ok) return setError((await res.json()).error || "Could not save");
@@ -115,6 +117,12 @@ export default function ListingEditor({ listing, coopId, onDone, onCancel }: {
         <div className="form-group">
           <label>Delivery instructions</label>
           <textarea value={delivery} onChange={(e) => setDelivery(e.target.value)} />
+        </div>
+      )}
+      {type === "PHYSICAL" && (
+        <div className="form-group">
+          <label>Weight in ounces (for shipping labels)</label>
+          <input type="text" inputMode="decimal" value={weight} onChange={(e) => setWeight(e.target.value.replace(/[^\d.]/g, ""))} placeholder="e.g. 4" />
         </div>
       )}
       <div className="form-group">

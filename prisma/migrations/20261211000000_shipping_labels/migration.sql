@@ -1,0 +1,18 @@
+ALTER TABLE "Listing" ADD COLUMN "weightOz" DOUBLE PRECISION;
+
+ALTER TABLE "Coop" ADD COLUMN "shipFromName" TEXT;
+ALTER TABLE "Coop" ADD COLUMN "shipFromStreet" TEXT;
+ALTER TABLE "Coop" ADD COLUMN "shipFromCity" TEXT;
+ALTER TABLE "Coop" ADD COLUMN "shipFromState" TEXT;
+ALTER TABLE "Coop" ADD COLUMN "shipFromZip" TEXT;
+ALTER TABLE "Coop" ADD COLUMN "shipFromPhone" TEXT;
+
+ALTER TABLE "Order" ADD COLUMN "easypostShipmentId" TEXT;
+ALTER TABLE "Order" ADD COLUMN "shipCarrier" TEXT;
+ALTER TABLE "Order" ADD COLUMN "shipService" TEXT;
+ALTER TABLE "Order" ADD COLUMN "trackingNumber" TEXT;
+ALTER TABLE "Order" ADD COLUMN "trackingUrl" TEXT;
+ALTER TABLE "Order" ADD COLUMN "labelUrl" TEXT;
+ALTER TABLE "Order" ADD COLUMN "labelCostCents" INTEGER;
+ALTER TABLE "Order" ADD COLUMN "labelBoughtAt" TIMESTAMP(3);
+ALTER TABLE "Order" ADD COLUMN "trackingEmailedAt" TIMESTAMP(3);

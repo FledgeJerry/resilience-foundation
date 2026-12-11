@@ -18,7 +18,7 @@ export async function PATCH(req: Request, { params }: Params) {
     if (!membership) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
     const body = await req.json();
-    const { title, description, type, priceCents, inventory, deliveryInstructions, status, images } = body;
+    const { title, description, type, priceCents, inventory, deliveryInstructions, status, images, weightOz } = body;
 
     if (title !== undefined && !String(title).trim()) {
       return NextResponse.json({ error: "Title is required" }, { status: 400 });
@@ -38,6 +38,7 @@ export async function PATCH(req: Request, { params }: Params) {
         ...(deliveryInstructions !== undefined && { deliveryInstructions: deliveryInstructions?.trim() || null }),
         ...(status !== undefined && { status }),
         ...(images !== undefined && { images }),
+        ...(weightOz !== undefined && { weightOz: typeof weightOz === "number" && weightOz > 0 ? weightOz : null }),
       },
     });
 

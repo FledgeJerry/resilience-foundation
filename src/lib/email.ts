@@ -114,6 +114,51 @@ export async function sendNewOrderNotification(
   });
 }
 
+export async function sendTrackingNotification(
+  buyerEmail: string,
+  buyerName: string,
+  coopName: string,
+  titles: string[],
+  shipment: { carrier: string | null; service: string | null; trackingNumber: string; trackingUrl: string | null }
+) {
+  const resend = new Resend(process.env.RESEND_API_KEY);
+  const link = shipment.trackingUrl
+    ? `<p style="margin:0 0 1rem;"><a href="${esc(shipment.trackingUrl)}" style="background:#163044;color:#F4F1E8;padding:0.75rem 1.25rem;border-radius:6px;text-decoration:none;display:inline-block;">Track your package</a></p>`
+    : "";
+
+  await resend.emails.send({
+    from: FROM,
+    to: buyerEmail,
+    subject: `Your order from ${coopName} is on its way`,
+    html: `
+      <div style="font-family:sans-serif;max-width:560px;margin:0 auto;color:#1C2B3A;">
+        <div style="background:#163044;padding:2rem;border-radius:8px 8px 0 0;text-align:center;">
+          <h1 style="color:#F4F1E8;font-size:1.5rem;margin:0;">
+            resilience<span style="color:#E8C84A;">.</span>foundation
+          </h1>
+          <p style="color:#9AB0C8;font-size:0.9rem;margin:0.5rem 0 0;">Co-op Marketplace</p>
+        </div>
+        <div style="background:#ffffff;padding:2rem;border-radius:0 0 8px 8px;border:1px solid #e5e7eb;">
+          <p style="font-size:1rem;margin:0 0 1rem;">Hi ${esc(buyerName || "there")},</p>
+          <p style="color:#374151;line-height:1.6;margin:0 0 1rem;">
+            Your order from <strong>${esc(coopName)}</strong> has shipped: ${titles.map(esc).join(", ")}.
+          </p>
+          <p style="color:#374151;line-height:1.6;margin:0 0 1rem;">
+            ${esc([shipment.carrier, shipment.service].filter(Boolean).join(" "))}<br/>
+            Tracking number: <strong>${esc(shipment.trackingNumber)}</strong>
+          </p>
+          ${link}
+          <hr style="border:none;border-top:1px solid #e5e7eb;margin:1.5rem 0;"/>
+          <p style="color:#9CA3AF;font-size:0.75rem;margin:0;">
+            resilience.foundation — a project of
+            <a href="https://thefledge.com" style="color:#9CA3AF;">The Fledge</a>
+          </p>
+        </div>
+      </div>
+    `,
+  });
+}
+
 export async function sendInvite(email: string) {
   const resend = new Resend(process.env.RESEND_API_KEY);
   const registerUrl = `${SITE}/register?email=${encodeURIComponent(email)}`;

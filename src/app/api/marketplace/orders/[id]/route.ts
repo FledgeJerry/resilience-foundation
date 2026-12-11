@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requireCoopMember, requireCoopOwner } from "@/lib/coopAuth";
+import { sendTrackingNotification } from "@/lib/email";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -26,7 +27,30 @@ export async function PATCH(req: Request, { params }: Params) {
     }
 
     const updated = await prisma.order.update({ where: { id }, data: { status: fulfilled ? "FULFILLED" : "PAID" } });
-    return NextResponse.json({ status: updated.status });
+
+    // First time a shipped order is fulfilled, send the buyer their tracking link
+    // (once per checkout, however many lines it had).
+    let trackingEmailed = false;
+    if (fulfilled && order.buyerEmail) {
+      const rows = await prisma.order.findMany({
+        where: order.stripeSessionId ? { stripeSessionId: order.stripeSessionId, coopId: order.coopId } : { id: order.id },
+        include: { listing: { select: { title: true } } },
+      });
+      const coop = await prisma.coop.findUnique({ where: { id: order.coopId }, select: { name: true } });
+      const labeled = rows.find((r) => r.trackingNumber);
+      if (labeled?.trackingNumber && !rows.some((r) => r.trackingEmailedAt)) {
+        try {
+          await sendTrackingNotification(order.buyerEmail, order.buyerName ?? "", coop?.name ?? "the co-op", rows.map((r) => r.listing.title), {
+            carrier: labeled.shipCarrier, service: labeled.shipService, trackingNumber: labeled.trackingNumber, trackingUrl: labeled.trackingUrl,
+          });
+          await prisma.order.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { trackingEmailedAt: new Date() } });
+          trackingEmailed = true;
+        } catch (e) {
+          console.error("Tracking email failed:", e);
+        }
+      }
+    }
+    return NextResponse.json({ status: updated.status, trackingEmailed });
   } catch (err) {
     console.error("PATCH /api/marketplace/orders/[id] error:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
