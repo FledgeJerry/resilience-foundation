@@ -22,6 +22,10 @@ function HandbookPageInner() {
   const viewAsUserId = searchParams.get("userId");
   const viewAsName = searchParams.get("name");
   const isAdminView = !!viewAsUserId;
+  // Any signed-in user can read another co-op's handbook: /handbook?viewCoop=<coopId>
+  const viewCoopId = searchParams.get("viewCoop");
+  const isViewer = !isAdminView && !!viewCoopId;
+  const readOnly = isAdminView || isViewer;
 
   const [coops, setCoops] = useState<Coop[]>([]);
   const [coopId, setCoopId] = useState<string | null>(null);
@@ -58,6 +62,18 @@ function HandbookPageInner() {
     if (status === "unauthenticated") { router.push("/login"); return; }
     if (status !== "authenticated") return;
     const url = isAdminView ? `/api/coops?userId=${viewAsUserId}` : "/api/coops";
+    if (isViewer) {
+      // someone else's co-op, read only
+      fetch("/api/finance/coops")
+        .then(async (r) => (r.ok ? ((await r.json()) as { id: string; name: string }[]) : []))
+        .then((all) => {
+          const found = all.find((c) => c.id === viewCoopId);
+          setCoops(found ? [{ id: found.id, name: found.name, role: "VIEWER" }] : []);
+          if (found) setCoopId(found.id);
+          setLoading(false);
+        });
+      return;
+    }
     fetch(url)
       .then((r) => r.json())
       .then((data: Coop[]) => {
@@ -65,7 +81,7 @@ function HandbookPageInner() {
         if (data.length === 1) setCoopId(data[0].id);
         setLoading(false);
       });
-  }, [status, router, isAdminView, viewAsUserId]);
+  }, [status, router, isAdminView, isViewer, viewCoopId, viewAsUserId]);
 
   useEffect(() => {
     if (!coopId) return;
@@ -81,14 +97,14 @@ function HandbookPageInner() {
         for (const e of data) map[e.fieldId] = e.value;
         setEntries(map);
       });
-    if (!isAdminView) {
+    if (!readOnly) {
       fetch(`/api/coops/${coopId}/members`)
         .then((r) => r.json())
         .then((data: Member[]) => setMembers(data));
     }
 
     // Load current directory settings for this coop
-    if (!isAdminView) {
+    if (!readOnly) {
       const coopData = coops.find((c) => c.id === coopId);
       if (coopData) {
         setDirPublic(coopData.isPublic ?? false);
@@ -101,7 +117,7 @@ function HandbookPageInner() {
         setDirZip(coopData.zip ?? "");
       }
     }
-  }, [coopId, isAdminView, viewAsUserId, coops]);
+  }, [coopId, readOnly, viewAsUserId, coops]);
 
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
@@ -176,7 +192,7 @@ function HandbookPageInner() {
   }
 
   const save = useCallback(async (fieldId: string, value: string) => {
-    if (!coopId || isAdminView) return;
+    if (!coopId || readOnly) return;
     setSaveState((s) => ({ ...s, [fieldId]: "saving" }));
     try {
       await fetch("/api/handbook", {
@@ -189,7 +205,7 @@ function HandbookPageInner() {
     } catch {
       setSaveState((s) => ({ ...s, [fieldId]: "error" }));
     }
-  }, [coopId, isAdminView]);
+  }, [coopId, readOnly]);
 
   async function saveDirectory() {
     if (!coopId) return;
@@ -210,19 +226,19 @@ function HandbookPageInner() {
   }
 
   function handleChange(fieldId: string, value: string) {
-    if (isAdminView) return;
+    if (readOnly) return;
     setEntries((e) => ({ ...e, [fieldId]: value }));
   }
 
   function handleBlur(fieldId: string) {
-    if (isAdminView) return;
+    if (readOnly) return;
     save(fieldId, entries[fieldId] ?? "");
   }
 
   if (status === "loading" || loading) return <p className="text-muted">Loading…</p>;
 
   // Create form — no coops yet, or user clicked "+ New" (not in admin view)
-  if (!isAdminView && (coops.length === 0 || showCreate)) {
+  if (!readOnly && (coops.length === 0 || showCreate)) {
     return (
       <div style={{ maxWidth: "480px" }}>
         <span className="eyebrow">Get Started</span>
@@ -251,6 +267,15 @@ function HandbookPageInner() {
             ← Back
           </button>
         )}
+      </div>
+    );
+  }
+
+  if (isViewer && coops.length === 0) {
+    return (
+      <div>
+        <Link href="/finances" style={{ fontSize: "0.8rem", color: "var(--color-text-muted)" }}>← All co-ops</Link>
+        <p style={{ marginTop: "1rem", color: "var(--color-text-muted)" }}>Co-op not found.</p>
       </div>
     );
   }
@@ -292,7 +317,7 @@ function HandbookPageInner() {
               <p style={{ fontSize: "0.8rem", color: "var(--color-text-muted)", margin: 0, textTransform: "lowercase" }}>{c.role}</p>
             </button>
           ))}
-          {!isAdminView && (
+          {!readOnly && (
             <button
               className="btn btn--secondary"
               onClick={() => setShowCreate(true)}
@@ -316,6 +341,15 @@ function HandbookPageInner() {
 
       {/* Sidebar */}
       <aside style={{ width: "220px", flexShrink: 0, position: "sticky", top: "80px" }}>
+        {isViewer && (
+          <div style={{ marginBottom: "1rem", paddingBottom: "1rem", borderBottom: "1px solid var(--color-border)" }}>
+            <Link href={`/finances/${viewCoopId}`} style={{ fontSize: "0.8rem", color: "var(--color-text-muted)" }}>← Back to their books</Link>
+            <div style={{ marginTop: "0.5rem", padding: "0.5rem 0.75rem", background: "rgba(232,200,74,0.08)", border: "1px solid rgba(232,200,74,0.25)", borderRadius: "6px" }}>
+              <p style={{ fontSize: "0.7rem", fontWeight: 700, color: "var(--color-dome-gold)", margin: "0 0 0.1rem", textTransform: "uppercase", letterSpacing: "0.08em" }}>Read only</p>
+              <p style={{ fontSize: "0.75rem", color: "var(--color-text-secondary)", margin: 0 }}>You're viewing this co-op's workbook.</p>
+            </div>
+          </div>
+        )}
         {isAdminView && (
           <div style={{ marginBottom: "1rem", paddingBottom: "1rem", borderBottom: "1px solid var(--color-border)" }}>
             <Link href="/admin" style={{ fontSize: "0.8rem", color: "var(--color-text-muted)" }}>← Back to users</Link>
@@ -333,7 +367,7 @@ function HandbookPageInner() {
           <p style={{ fontWeight: 600, fontSize: "0.85rem", margin: "0 0 0.25rem", color: "var(--color-limestone)" }}>
             {activeCoop?.name}
           </p>
-          {!isAdminView && (
+          {!readOnly && (
             <div style={{ display: "flex", gap: "0.75rem" }}>
               {coops.length > 1 && (
                 <button
@@ -358,7 +392,7 @@ function HandbookPageInner() {
             </div>
           )}
 
-          {!isAdminView && showTeam && (
+          {!readOnly && showTeam && (
             <div style={{ marginTop: "0.75rem", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
               {members.map((m) => (
                 <div key={m.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
@@ -414,7 +448,7 @@ function HandbookPageInner() {
           )}
         </div>
 
-        {!isAdminView && activeCoop?.role === "OWNER" && (
+        {!readOnly && activeCoop?.role === "OWNER" && (
           <div style={{ marginBottom: "1.25rem", paddingBottom: "1rem", borderBottom: "1px solid var(--color-border)" }}>
             <button
               onClick={() => setShowDirectory((v) => !v)}
@@ -531,7 +565,7 @@ function HandbookPageInner() {
             );
           })}
           {/* Proposals — special section */}
-          {!isAdminView && coopId && (
+          {!readOnly && coopId && (
             <button
               onClick={() => setActiveSection("proposals")}
               style={{
@@ -576,8 +610,8 @@ function HandbookPageInner() {
               </span>
             </button>
           )}
-          {/* Documents — special section */}
-          {coopId && (
+          {/* Documents — special section (members and admins only; it generates files) */}
+          {coopId && !isViewer && (
             <button
               onClick={() => setActiveSection("documents")}
               style={{
@@ -617,7 +651,7 @@ function HandbookPageInner() {
             <RegionPulsePanel
               zip={entries["MARKET-ZIP"] ?? null}
               bizType="COOP"
-              onZipChange={isAdminView ? undefined : (zip) => {
+              onZipChange={readOnly ? undefined : (zip) => {
                 handleChange("MARKET-ZIP", zip);
                 save("MARKET-ZIP", zip);
               }}
@@ -663,7 +697,7 @@ function HandbookPageInner() {
                     <select
                       id={field.id}
                       value={selectVal}
-                      disabled={isAdminView}
+                      disabled={readOnly}
                       onChange={(e) => {
                         const val = e.target.value;
                         if (val === "Other") {
@@ -683,7 +717,7 @@ function HandbookPageInner() {
                       <input
                         type="text"
                         value={otherText}
-                        readOnly={isAdminView}
+                        readOnly={readOnly}
                         onChange={(e) => handleChange(field.id, e.target.value ? `Other: ${e.target.value}` : "Other")}
                         onBlur={() => handleBlur(field.id)}
                         placeholder="Describe your legal structure…"
@@ -695,10 +729,10 @@ function HandbookPageInner() {
                 <textarea
                   id={field.id}
                   value={entries[field.id] ?? ""}
-                  readOnly={isAdminView}
+                  readOnly={readOnly}
                   onChange={(e) => handleChange(field.id, e.target.value)}
                   onBlur={() => handleBlur(field.id)}
-                  placeholder={isAdminView ? "—" : "Your answer…"}
+                  placeholder={readOnly ? "—" : "Your answer…"}
                   rows={4}
                 />
               ) : (
@@ -706,14 +740,14 @@ function HandbookPageInner() {
                   id={field.id}
                   type="text"
                   value={entries[field.id] ?? ""}
-                  readOnly={isAdminView}
+                  readOnly={readOnly}
                   onChange={(e) => handleChange(field.id, e.target.value)}
                   onBlur={() => handleBlur(field.id)}
-                  placeholder={isAdminView ? "—" : "Your answer…"}
+                  placeholder={readOnly ? "—" : "Your answer…"}
                 />
               )}
 
-              {!isAdminView && (
+              {!readOnly && (
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: "0.5rem" }}>
                   <button
                     type="button"
@@ -734,7 +768,7 @@ function HandbookPageInner() {
                 </div>
               )}
 
-              {!isAdminView && showExample[field.id] && (
+              {!readOnly && showExample[field.id] && (
                 <div style={{ marginTop: "0.75rem", padding: "0.75rem 1rem", background: "var(--color-surface-raised)", borderRadius: "6px", borderLeft: "3px solid var(--color-river-blue)" }}>
                   <p style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--color-river-blue)", marginBottom: "0.25rem", textTransform: "uppercase", letterSpacing: "0.08em" }}>
                     Neighbors Care Cooperative example

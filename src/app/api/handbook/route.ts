@@ -21,8 +21,7 @@ export async function GET(req: Request) {
     if (asUserId && session.user.role !== "ADMIN") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
-    const membership = asUserId ? true : await getMembership(session.user.id, coopId);
-    if (!membership) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    // Transparency: any signed-in user can read a co-op's handbook. Only members can edit (PATCH).
 
     const entries = await prisma.handbookEntry.findMany({
       where: { coopId },

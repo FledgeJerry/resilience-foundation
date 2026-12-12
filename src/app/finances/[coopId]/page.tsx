@@ -32,7 +32,7 @@ export default function CoopFinancesPage({ params }: { params: Promise<{ coopId:
       <Link href="/finances" style={{ fontSize: "0.85rem" }}>← All co-ops</Link>
       <h1 style={{ margin: "0.5rem 0" }}>{coop.name}</h1>
       <div className="alert alert--info" style={{ marginBottom: "1.5rem" }}>
-        Read-only view of the books.
+        Read-only view of the books. <Link href={`/handbook?viewCoop=${coop.id}`}>Read their workbook (handbook)</Link>.
         {coop.isMember && <> You&apos;re a member: <Link href={`/marketplace/manage?coopId=${coop.id}&tab=finances`}>edit in Manage</Link>.</>}
       </div>
       <FinancesPanel coopId={coop.id} isOwner={false} readOnly listings={[]} />
