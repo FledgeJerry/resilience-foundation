@@ -7,6 +7,7 @@ import { slugify } from "@/lib/slugify";
 import ListingEditor from "@/components/ListingEditor";
 import WorkerPicker from "@/components/WorkerPicker";
 import ShippingLabel, { type LabelFields } from "@/components/ShippingLabel";
+import FinancesPanel from "@/components/finance/FinancesPanel";
 import ShipFromCard from "@/components/ShipFromCard";
 import MyPayoutAccount from "@/components/MyPayoutAccount";
 import PayeesPanel, { type Payee, type PayeeLabel } from "@/components/PayeesPanel";
@@ -78,7 +79,7 @@ function MarketplaceManage() {
   const [coops, setCoops] = useState<Coop[]>([]);
   const [coopId, setCoopId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"listings" | "orders" | "storefront" | "payouts">(searchParams.get("tab") === "payouts" ? "payouts" : "listings");
+  const [tab, setTab] = useState<"listings" | "orders" | "storefront" | "payouts" | "finances">(searchParams.get("tab") === "payouts" ? "payouts" : searchParams.get("tab") === "finances" ? "finances" : "listings");
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [toFulfillOnly, setToFulfillOnly] = useState(false);
 
@@ -454,9 +455,9 @@ function MarketplaceManage() {
       )}
 
       <div className="tabs">
-        {(["listings", "orders", "storefront", "payouts"] as const).map((t) => (
+        {(["listings", "orders", "storefront", "payouts", "finances"] as const).map((t) => (
           <button key={t} className={`tab-btn ${tab === t ? "active" : ""}`} onClick={() => setTab(t)}>
-            {t === "listings" ? "Listings" : t === "orders" ? "Orders" : t === "storefront" ? "Storefront" : "Payouts"}
+            {t === "listings" ? "Listings" : t === "orders" ? "Orders" : t === "storefront" ? "Storefront" : t === "finances" ? "Finances" : "Payouts"}
           </button>
         ))}
       </div>
@@ -814,6 +815,10 @@ function MarketplaceManage() {
             </button>
           )}
         </div>
+      )}
+
+      {tab === "finances" && coopId && (
+        <FinancesPanel key={coopId} coopId={coopId} isOwner={isOwner} listings={listings.map((l) => ({ id: l.id, title: l.title }))} />
       )}
 
       {tab === "storefront" && activeCoop && coopId && (

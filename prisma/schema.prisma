@@ -60,6 +60,8 @@ model User {
   splitRuleCredits    SplitRule[]
   orderAllocations    OrderSplitAllocation[]
   heldPayees Payee[]
+  expensesAdded     Expense[]
+  timeEntries       TimeEntry[]
 
   // Personal Stripe Express account, used to receive a payee's share of sales
   stripeAccountId    String?  @unique
@@ -103,6 +105,8 @@ model Coop {
   handbookEntries HandbookEntry[]
   listings        Listing[]
   payees          Payee[]
+  expenses        Expense[]
+  timeEntries     TimeEntry[]
 }
 
 model CoopMember {
@@ -690,6 +694,7 @@ model Listing {
   createdBy   User?       @relation(fields: [createdById], references: [id], onDelete: SetNull)
   splitRules  SplitRule[]
   orders      Order[]
+  expenses    Expense[]
 
   @@unique([coopId, slug])
 }
@@ -793,4 +798,67 @@ model OrderSplitAllocation {
   order         Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
   recipientUser User?  @relation(fields: [recipientUserId], references: [id], onDelete: SetNull)
   payee         Payee? @relation(fields: [payeeId], references: [id], onDelete: NoAction)
+}
+
+enum PlanetTag {
+  LOCAL
+  RECYCLED
+  NEW
+  SHIPPED_FAR
+}
+
+enum ExpenseSource {
+  MANUAL
+  STRIPE
+  BANK
+}
+
+// Money the co-op spent. Revenue is not stored here: the report reads it from orders.
+model Expense {
+  id          String        @id @default(cuid())
+  coopId      String
+  date        DateTime
+  amountCents Int
+  category    String
+  vendor      String?
+  description String?
+  receiptUrl  String?
+  // optional link so a product's materials show as its cost of goods
+  listingId   String?
+  planetTag   PlanetTag?
+  // optional measure, e.g. 12 lb diverted
+  planetQty   Float?
+  planetUnit  String?
+  source      ExpenseSource @default(MANUAL)
+  // id from Stripe or the bank file, so a re-import never double counts
+  externalId  String?
+  createdById String?
+  createdAt   DateTime      @default(now())
+
+  coop      Coop     @relation(fields: [coopId], references: [id], onDelete: Cascade)
+  listing   Listing? @relation(fields: [listingId], references: [id], onDelete: SetNull)
+  createdBy User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([coopId, source, externalId])
+  @@index([coopId, date])
+}
+
+// Hours a member worked for a co-op.
+model TimeEntry {
+  id        String   @id @default(cuid())
+  coopId    String
+  userId    String
+  date      DateTime
+  hours     Float
+  activity  String
+  notes     String?
+  // optional link to what the work was for
+  orderId   String?
+  listingId String?
+  createdAt DateTime @default(now())
+
+  coop Coop @relation(fields: [coopId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([coopId, date])
 }
