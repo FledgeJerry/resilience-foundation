@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
+import { EXCLUDED_CATEGORIES } from "@/lib/stripeCardImport";
 
-export const EXPENSE_CATEGORIES = ["Materials", "Supplies", "Equipment", "Shipping and postage", "Software and fees", "Space and utilities", "Marketing", "Professional services", "Other"];
+export const EXPENSE_CATEGORIES = ["Materials", "Supplies", "Equipment", "Shipping and postage", "Software and fees", "Space and utilities", "Marketing", "Professional services", "Other", "Needs category", "Postage wallet top-up"];
 export const TIME_ACTIVITIES = ["Making", "Shipping and fulfillment", "Selling", "Admin and bookkeeping", "Meetings", "Learning and training", "Other"];
 export const PLANET_TAGS = ["LOCAL", "RECYCLED", "NEW", "SHIPPED_FAR"] as const;
 
@@ -55,9 +56,13 @@ export async function buildReport(coopId: string, from: Date, to: Date) {
   const cardFees = sum(orders, (o) => o.applicationFeeCents);
   const onlineSales = sum(orders.filter((o) => o.channel === "STRIPE"), (o) => o.amountTotalCents);
 
+  // Postage wallet top-ups are memo only: the label postage is already counted above.
+  const counted = expenses.filter((e) => !EXCLUDED_CATEGORIES.includes(e.category));
+  const topUpCents = sum(expenses.filter((e) => EXCLUDED_CATEGORIES.includes(e.category)), (e) => e.amountCents);
   const byCategory = new Map<string, number>();
-  for (const e of expenses) byCategory.set(e.category, (byCategory.get(e.category) ?? 0) + e.amountCents);
-  const expenseCents = sum(expenses, (e) => e.amountCents);
+  for (const e of counted) byCategory.set(e.category, (byCategory.get(e.category) ?? 0) + e.amountCents);
+  const expenseCents = sum(counted, (e) => e.amountCents);
+  const needsCategoryCents = byCategory.get("Needs category") ?? 0;
 
   const revenue = itemSales + shippingCollected;
   const operatingCosts = cardFees + postageCents + expenseCents;
@@ -99,7 +104,7 @@ export async function buildReport(coopId: string, from: Date, to: Date) {
   return {
     profit: {
       itemSales, shippingCollected, revenue, onlineSales, inPersonSales: itemSales - onlineSales,
-      cardFees, postageCents, expenseCents, expensesByCategory: [...byCategory.entries()].map(([category, cents]) => ({ category, cents })).sort((a, b) => b.cents - a.cents),
+      cardFees, postageCents, expenseCents, topUpCents, needsCategoryCents, expensesByCategory: [...byCategory.entries()].map(([category, cents]) => ({ category, cents })).sort((a, b) => b.cents - a.cents),
       operatingCosts, netBeforeShares: revenue - operatingCosts,
       shares, splitTotal, afterShares: revenue - operatingCosts - splitTotal,
     },

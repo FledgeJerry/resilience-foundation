@@ -61,6 +61,9 @@ export default function ReportView({ coopId, period, version }: { coopId: string
           </tbody>
         </table>
 
+        {p.needsCategoryCents > 0 && <p style={{ ...hint, marginTop: "0.75rem", color: "var(--color-dome-gold)" }}>⚠ {dollars(p.needsCategoryCents)} of costs are still “Needs category”. Sort them on the Expenses tab.</p>}
+        {p.topUpCents > 0 && <p style={{ ...hint, marginTop: "0.5rem" }}>Not counted above: {dollars(p.topUpCents)} put into the postage wallet. Postage is counted from the labels you bought.</p>}
+
         <p style={{ fontWeight: 600, margin: "1.25rem 0 0.25rem" }}>Where the sales are split to</p>
         <p style={{ ...hint, marginBottom: "0.5rem" }}>
           These come from each listing&apos;s revenue split. Money set aside as &ldquo;Supplies&rdquo; here is not the same as the materials you actually bought, which go in Expenses. Compare the two to see if the set-aside is enough.

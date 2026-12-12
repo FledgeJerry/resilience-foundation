@@ -9,7 +9,7 @@ type Expense = {
   source: string; listing: { title: string } | null; createdBy: { name: string | null; email: string } | null;
 };
 
-const CATEGORIES = ["Materials", "Supplies", "Equipment", "Shipping and postage", "Software and fees", "Space and utilities", "Marketing", "Professional services", "Other"];
+const CATEGORIES = ["Materials", "Supplies", "Equipment", "Shipping and postage", "Software and fees", "Space and utilities", "Marketing", "Professional services", "Other", "Needs category", "Postage wallet top-up"];
 const TAGS: [string, string][] = [["", "Not tagged"], ["LOCAL", "Local"], ["RECYCLED", "Recycled / secondhand"], ["NEW", "New"], ["SHIPPED_FAR", "Shipped from far"]];
 const today = () => new Date().toISOString().slice(0, 10);
 const blank = () => ({ date: today(), amount: "", category: CATEGORIES[0], vendor: "", description: "", listingId: "", planetTag: "", planetQty: "", planetUnit: "", receiptUrl: "" });
@@ -22,6 +22,7 @@ export default function ExpensesView({ coopId, isOwner, period, listings, onChan
   const [editing, setEditing] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [importMsg, setImportMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/finance/coops/${coopId}/expenses?from=${period.from}&to=${period.to}`);
@@ -69,6 +70,23 @@ export default function ExpensesView({ coopId, isOwner, period, listings, onChan
       onChange();
     } catch {
       setError("Could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importCard() {
+    setBusy(true);
+    setImportMsg(null);
+    try {
+      const res = await fetch(`/api/finance/coops/${coopId}/import/stripe`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ since: period.from }) });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) return setImportMsg({ ok: false, text: data?.error || "Import failed" });
+      setImportMsg({ ok: true, text: `Found ${data.found} card transaction${data.found === 1 ? "" : "s"} since ${period.from}: ${data.added} new, ${data.skipped} already imported.` });
+      await load();
+      onChange();
+    } catch {
+      setImportMsg({ ok: false, text: "Import failed" });
     } finally {
       setBusy(false);
     }
@@ -150,7 +168,12 @@ export default function ExpensesView({ coopId, isOwner, period, listings, onChan
       </div>
 
       <div className="card">
-        <p style={{ fontWeight: 600, marginBottom: "1rem" }}>Expenses in this period ({dollars(total)})</p>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", flexWrap: "wrap", marginBottom: "1rem" }}>
+          <p style={{ fontWeight: 600, margin: 0 }}>Expenses in this period ({dollars(total)})</p>
+          {isOwner && <button className="btn btn--secondary btn--sm" disabled={busy} onClick={importCard}>Import Stripe card purchases</button>}
+        </div>
+        {importMsg && <div className={`alert ${importMsg.ok ? "alert--info" : "alert--error"}`} style={{ marginBottom: "1rem" }}>{importMsg.text}</div>}
+        {expenses.some((e) => e.category === "Needs category") && <div className="alert alert--info" style={{ marginBottom: "1rem" }}>{expenses.filter((e) => e.category === "Needs category").length} imported purchase(s) need a category. Click Edit to set one, link a listing, add a receipt or a Planet tag.</div>}
         {expenses.length === 0 ? <p style={{ color: "var(--color-text-muted)" }}>Nothing recorded for these dates.</p> : (
           <div style={{ overflowX: "auto" }}>
             <table className="ll-table" style={{ fontVariantNumeric: "tabular-nums" }}>
@@ -160,7 +183,7 @@ export default function ExpensesView({ coopId, isOwner, period, listings, onChan
                   <tr key={e.id}>
                     <td>{e.date.slice(0, 10)}</td>
                     <td style={{ fontWeight: 700 }}>{dollars(e.amountCents)}</td>
-                    <td>{e.category}</td>
+                    <td>{e.category === "Needs category" ? <span className="badge badge--gold">Needs category</span> : e.category}</td>
                     <td>{[e.vendor, e.description].filter(Boolean).join(" — ") || "—"}{e.source !== "MANUAL" && <> <span className="badge badge--muted">{e.source.toLowerCase()}</span></>}</td>
                     <td>{e.listing?.title ?? "—"}</td>
                     <td>{TAGS.find(([v]) => v === e.planetTag)?.[1] ?? ""}{e.planetQty != null && ` · ${e.planetQty} ${e.planetUnit}`}</td>
