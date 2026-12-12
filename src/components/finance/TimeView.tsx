@@ -10,7 +10,7 @@ const ACTIVITIES = ["Making", "Shipping and fulfillment", "Selling", "Admin and 
 const today = () => new Date().toISOString().slice(0, 10);
 const blank = () => ({ date: today(), hours: "", activity: ACTIVITIES[0], notes: "", userId: "" });
 
-export default function TimeView({ coopId, isOwner, period, onChange }: { coopId: string; isOwner: boolean; period: Period; onChange: () => void }) {
+export default function TimeView({ coopId, isOwner, readOnly = false, period, onChange }: { coopId: string; isOwner: boolean; readOnly?: boolean; period: Period; onChange: () => void }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [me, setMe] = useState<string | null>(null);
@@ -25,9 +25,10 @@ export default function TimeView({ coopId, isOwner, period, onChange }: { coopId
   }, [coopId, period.from, period.to]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
+    if (readOnly) return;
     fetch(`/api/coops/${coopId}/members`).then(async (r) => setMembers(r.ok ? await r.json() : []));
     fetch("/api/auth/session").then(async (r) => setMe((await r.json().catch(() => null))?.user?.id ?? null));
-  }, [coopId]);
+  }, [coopId, readOnly]);
 
   async function save() {
     setError("");
@@ -60,11 +61,11 @@ export default function TimeView({ coopId, isOwner, period, onChange }: { coopId
   }
 
   const total = entries.reduce((s, e) => s + e.hours, 0);
-  const mine = (e: Entry) => isOwner || e.userId === me;
+  const mine = (e: Entry) => !readOnly && (isOwner || e.userId === me);
 
   return (
     <div style={{ display: "grid", gap: "1.5rem" }}>
-      <div className="card">
+      {!readOnly && <div className="card">
         <p style={{ fontWeight: 600, marginBottom: "1rem" }}>{editing ? "Edit hours" : "Log your hours"}</p>
         {error && <div className="alert alert--error" style={{ marginBottom: "1rem" }}>{error}</div>}
         <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
@@ -89,7 +90,7 @@ export default function TimeView({ coopId, isOwner, period, onChange }: { coopId
           <button className="btn btn--primary" disabled={busy} onClick={save}>{busy ? "Saving…" : editing ? "Save changes" : "Log hours"}</button>
           {editing && <button className="btn btn--ghost" onClick={() => { setEditing(null); setForm(blank()); setError(""); }}>Cancel</button>}
         </div>
-      </div>
+      </div>}
 
       <div className="card">
         <p style={{ fontWeight: 600, marginBottom: "1rem" }}>Hours in this period ({total.toLocaleString()})</p>

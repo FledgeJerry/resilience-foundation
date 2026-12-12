@@ -76,6 +76,7 @@ export async function buildReport(coopId: string, from: Date, to: Date) {
     else row.owed += a.amountCents;
     payeeTotals.set(name, row);
   }
+  const SUPPLIES_SPEND = ["Materials", "Supplies"];
   const shares = [...payeeTotals.values()].sort((a, b) => b.owed + b.paid - (a.owed + a.paid));
   const splitTotal = sum(shares, (s) => s.owed + s.paid);
   const memberShare = sum(shares.filter((s) => s.member), (s) => s.owed + s.paid);
@@ -85,7 +86,7 @@ export async function buildReport(coopId: string, from: Date, to: Date) {
   const byMember = new Map<string, { name: string; hours: number }>();
   const byActivity = new Map<string, number>();
   for (const t of time) {
-    const m = byMember.get(t.userId) ?? { name: t.user.name || t.user.email, hours: 0 };
+    const m = byMember.get(t.userId) ?? { name: t.user.name || "A member", hours: 0 };
     m.hours += t.hours;
     byMember.set(t.userId, m);
     byActivity.set(t.activity, (byActivity.get(t.activity) ?? 0) + t.hours);
@@ -107,6 +108,12 @@ export async function buildReport(coopId: string, from: Date, to: Date) {
       cardFees, postageCents, expenseCents, topUpCents, needsCategoryCents, expensesByCategory: [...byCategory.entries()].map(([category, cents]) => ({ category, cents })).sort((a, b) => b.cents - a.cents),
       operatingCosts, netBeforeShares: revenue - operatingCosts,
       shares, splitTotal, afterShares: revenue - operatingCosts - splitTotal,
+      // money set aside for supplies in the splits vs. what was actually spent on them
+      supplies: (() => {
+        const setAside = sum(shares.filter((s) => s.name.trim().toLowerCase() === "supplies"), (s) => s.owed + s.paid);
+        const spent = sum(counted.filter((e) => SUPPLIES_SPEND.includes(e.category)), (e) => e.amountCents);
+        return { setAsideCents: setAside, spentCents: spent, differenceCents: setAside - spent };
+      })(),
     },
     people: {
       hours, entries: time.length,

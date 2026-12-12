@@ -12,7 +12,8 @@ export async function GET(req: Request, { params }: Params) {
     const session = await auth();
     if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { coopId } = await params;
-    if (!(await requireCoopMember(session.user.id, coopId))) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    // Anyone signed in can read the hours; email addresses stay with members.
+    const isMember = !!(await requireCoopMember(session.user.id, coopId));
 
     const { from, to } = periodFrom(new URL(req.url).searchParams);
     const entries = await prisma.timeEntry.findMany({
@@ -21,7 +22,7 @@ export async function GET(req: Request, { params }: Params) {
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
       take: 1000,
     });
-    return NextResponse.json(entries);
+    return NextResponse.json(isMember ? entries : entries.map((e) => ({ ...e, user: { id: e.user.id, name: e.user.name || "A member", email: "" } })));
   } catch (err) {
     console.error("GET finance time error:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

@@ -64,6 +64,16 @@ export default function ReportView({ coopId, period, version }: { coopId: string
         {p.needsCategoryCents > 0 && <p style={{ ...hint, marginTop: "0.75rem", color: "var(--color-dome-gold)" }}>⚠ {dollars(p.needsCategoryCents)} of costs are still “Needs category”. Sort them on the Expenses tab.</p>}
         {p.topUpCents > 0 && <p style={{ ...hint, marginTop: "0.5rem" }}>Not counted above: {dollars(p.topUpCents)} put into the postage wallet. Postage is counted from the labels you bought.</p>}
 
+        <p style={{ fontWeight: 600, margin: "1.25rem 0 0.25rem" }}>Supplies: set aside vs. spent</p>
+        <p style={{ ...hint, marginBottom: "0.5rem" }}>Set aside is the &ldquo;Supplies&rdquo; share of each sale. Spent is what was actually bought, recorded as Materials or Supplies expenses.</p>
+        <table className="ll-table" style={{ width: "100%" }}>
+          <tbody>
+            <Line label="Set aside from sales" cents={p.supplies.setAsideCents} />
+            <Line label="Actually spent" cents={p.supplies.spentCents} />
+            <Line label={p.supplies.differenceCents >= 0 ? "Set aside is ahead by" : "Spent is ahead of the set-aside by"} cents={Math.abs(p.supplies.differenceCents)} bold />
+          </tbody>
+        </table>
+
         <p style={{ fontWeight: 600, margin: "1.25rem 0 0.25rem" }}>Where the sales are split to</p>
         <p style={{ ...hint, marginBottom: "0.5rem" }}>
           These come from each listing&apos;s revenue split. Money set aside as &ldquo;Supplies&rdquo; here is not the same as the materials you actually bought, which go in Expenses. Compare the two to see if the set-aside is enough.

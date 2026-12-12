@@ -14,8 +14,8 @@ const TAGS: [string, string][] = [["", "Not tagged"], ["LOCAL", "Local"], ["RECY
 const today = () => new Date().toISOString().slice(0, 10);
 const blank = () => ({ date: today(), amount: "", category: CATEGORIES[0], vendor: "", description: "", listingId: "", planetTag: "", planetQty: "", planetUnit: "", receiptUrl: "" });
 
-export default function ExpensesView({ coopId, isOwner, period, listings, onChange }: {
-  coopId: string; isOwner: boolean; period: Period; listings: ListingOption[]; onChange: () => void;
+export default function ExpensesView({ coopId, isOwner, readOnly = false, period, listings, onChange }: {
+  coopId: string; isOwner: boolean; readOnly?: boolean; period: Period; listings: ListingOption[]; onChange: () => void;
 }) {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [form, setForm] = useState(blank());
@@ -115,7 +115,7 @@ export default function ExpensesView({ coopId, isOwner, period, listings, onChan
 
   return (
     <div style={{ display: "grid", gap: "1.5rem" }}>
-      <div className="card">
+      {!readOnly && <div className="card">
         <p style={{ fontWeight: 600, marginBottom: "1rem" }}>{editing ? "Edit expense" : "Add an expense"}</p>
         {error && <div className="alert alert--error" style={{ marginBottom: "1rem" }}>{error}</div>}
         <div style={row}>
@@ -165,19 +165,19 @@ export default function ExpensesView({ coopId, isOwner, period, listings, onChan
           <button className="btn btn--primary" disabled={busy} onClick={save}>{busy ? "Saving…" : editing ? "Save changes" : "Add expense"}</button>
           {editing && <button className="btn btn--ghost" onClick={() => { setEditing(null); setForm(blank()); setError(""); }}>Cancel</button>}
         </div>
-      </div>
+      </div>}
 
       <div className="card">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", flexWrap: "wrap", marginBottom: "1rem" }}>
           <p style={{ fontWeight: 600, margin: 0 }}>Expenses in this period ({dollars(total)})</p>
-          {isOwner && <button className="btn btn--secondary btn--sm" disabled={busy} onClick={importCard}>Import Stripe card purchases</button>}
+          {isOwner && !readOnly && <button className="btn btn--secondary btn--sm" disabled={busy} onClick={importCard}>Import Stripe card purchases</button>}
         </div>
         {importMsg && <div className={`alert ${importMsg.ok ? "alert--info" : "alert--error"}`} style={{ marginBottom: "1rem" }}>{importMsg.text}</div>}
-        {expenses.some((e) => e.category === "Needs category") && <div className="alert alert--info" style={{ marginBottom: "1rem" }}>{expenses.filter((e) => e.category === "Needs category").length} imported purchase(s) need a category. Click Edit to set one, link a listing, add a receipt or a Planet tag.</div>}
+        {!readOnly && expenses.some((e) => e.category === "Needs category") && <div className="alert alert--info" style={{ marginBottom: "1rem" }}>{expenses.filter((e) => e.category === "Needs category").length} imported purchase(s) need a category. Click Edit to set one, link a listing, add a receipt or a Planet tag.</div>}
         {expenses.length === 0 ? <p style={{ color: "var(--color-text-muted)" }}>Nothing recorded for these dates.</p> : (
           <div style={{ overflowX: "auto" }}>
             <table className="ll-table" style={{ fontVariantNumeric: "tabular-nums" }}>
-              <thead><tr><th>Date</th><th>Amount</th><th>Category</th><th>Vendor / what</th><th>Listing</th><th>Planet</th><th>Receipt</th><th></th></tr></thead>
+              <thead><tr><th>Date</th><th>Amount</th><th>Category</th><th>Vendor / what</th><th>Listing</th><th>Planet</th>{!readOnly && <th>Receipt</th>}{!readOnly && <th></th>}</tr></thead>
               <tbody>
                 {expenses.map((e) => (
                   <tr key={e.id}>
@@ -187,11 +187,11 @@ export default function ExpensesView({ coopId, isOwner, period, listings, onChan
                     <td>{[e.vendor, e.description].filter(Boolean).join(" — ") || "—"}{e.source !== "MANUAL" && <> <span className="badge badge--muted">{e.source.toLowerCase()}</span></>}</td>
                     <td>{e.listing?.title ?? "—"}</td>
                     <td>{TAGS.find(([v]) => v === e.planetTag)?.[1] ?? ""}{e.planetQty != null && ` · ${e.planetQty} ${e.planetUnit}`}</td>
-                    <td>{e.receiptUrl ? <a href={e.receiptUrl} target="_blank" rel="noreferrer">View</a> : "—"}</td>
-                    <td style={{ whiteSpace: "nowrap" }}>
+                    {!readOnly && <td>{e.receiptUrl ? <a href={e.receiptUrl} target="_blank" rel="noreferrer">View</a> : "—"}</td>}
+                    {!readOnly && <td style={{ whiteSpace: "nowrap" }}>
                       {(isOwner || e.source === "MANUAL") && <button className="btn btn--ghost btn--sm" onClick={() => edit(e)}>Edit</button>}
                       <button className="btn btn--ghost btn--sm" onClick={() => remove(e)}>Delete</button>
-                    </td>
+                    </td>}
                   </tr>
                 ))}
               </tbody>

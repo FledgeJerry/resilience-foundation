@@ -23,7 +23,7 @@ function preset(name: "year" | "month" | "last-month" | "all"): Period {
 export const dollars = (cents: number) => `${cents < 0 ? "−" : ""}$${(Math.abs(cents) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // Report, expenses and hours for one co-op, over one shared date range.
-export default function FinancesPanel({ coopId, isOwner, listings }: { coopId: string; isOwner: boolean; listings: ListingOption[] }) {
+export default function FinancesPanel({ coopId, isOwner, listings, readOnly = false }: { coopId: string; isOwner: boolean; listings: ListingOption[]; readOnly?: boolean }) {
   const [view, setView] = useState<"report" | "expenses" | "time">("report");
   const [period, setPeriod] = useState<Period>(preset("year"));
   // bumped by the add/edit views so the report reloads when the data changes
@@ -49,9 +49,11 @@ export default function FinancesPanel({ coopId, isOwner, listings }: { coopId: s
         </div>
       </div>
 
+      {!readOnly && <p style={{ fontSize: "0.8rem", color: "var(--color-text-muted)", marginBottom: "1rem" }}>These books are open to everyone signed in. <a href="/finances">See other co-ops&apos; books</a>.</p>}
+
       {view === "report" && <ReportView coopId={coopId} period={period} version={version} />}
-      {view === "expenses" && <ExpensesView coopId={coopId} isOwner={isOwner} period={period} listings={listings} onChange={() => setVersion((v) => v + 1)} />}
-      {view === "time" && <TimeView coopId={coopId} isOwner={isOwner} period={period} onChange={() => setVersion((v) => v + 1)} />}
+      {view === "expenses" && <ExpensesView coopId={coopId} isOwner={isOwner} readOnly={readOnly} period={period} listings={listings} onChange={() => setVersion((v) => v + 1)} />}
+      {view === "time" && <TimeView coopId={coopId} isOwner={isOwner} readOnly={readOnly} period={period} onChange={() => setVersion((v) => v + 1)} />}
     </div>
   );
 }
