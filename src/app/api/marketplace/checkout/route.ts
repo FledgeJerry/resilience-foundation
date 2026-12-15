@@ -31,9 +31,6 @@ export async function POST(req: NextRequest) {
 
     const coop = listings[0].coop;
     if (listings.some((l) => l.coopId !== coop.id)) return bad("Check out with one co-op at a time");
-    if (!coop.stripeConnectAccountId || !coop.stripeConnectOnboarded) {
-      return bad("This co-op hasn't finished setting up payouts yet");
-    }
 
     // The same item can be on several lines (different sizes), so check the sum.
     for (const listing of listings) {
@@ -58,6 +55,10 @@ export async function POST(req: NextRequest) {
 
     const itemsCents = lines.reduce((sum, l) => sum + byId.get(l.listingId)!.priceCents * l.quantity, 0);
     const applicationFeeCents = calculateApplicationFeeCents(itemsCents + (ships ? SHIPPING_CENTS : 0));
+    // Sales are charged on the platform account (no transfer to a co-op connected
+    // account), so the money lands in the same balance the Pay button draws from.
+    // The fee is no longer withheld by Stripe; it is recorded here so the payout
+    // ledger still treats card processing as a co-op cost.
     metadata.fee = String(applicationFeeCents);
 
     const origin = req.headers.get("origin") || process.env.NEXTAUTH_URL || "https://resilience.foundation";
@@ -81,8 +82,6 @@ export async function POST(req: NextRequest) {
       payment_intent_data: {
         description,
         metadata: { coop: coop.name },
-        transfer_data: { destination: coop.stripeConnectAccountId },
-        application_fee_amount: applicationFeeCents,
       },
       billing_address_collection: "auto",
       ...(ships
